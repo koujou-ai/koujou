@@ -2,6 +2,16 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-28 — Orbitary / pass 1 (orb-72k)
+
+Eight backlog bugs, three tasks, 6 agents of 10, about 50 minutes to validated and 1.5 h to live; by hand about 2.5–3 h. Earlier entries checked: one gate (confirmed: one approval, merged and deployed without asking); `accept --red` (confirmed: red on every task and fix); time boxes (confirmed: nothing over box); fold the last security task into the epic review (confirmed: orb-7vk, the epic review read it); small fixes go small (confirmed: orb-40g, orb-qcd, a few minutes each); the deploy check proves the change (confirmed: smoke verified the live commit per app).
+
+- **factory-plan**: a pass groups issues that share a lane into one task (`covered_by` on each issue, tests named `<task>: <issue>: …`), and says who wires a helper one task builds into another's code. Because one task per issue would have meant 8 builders and a 24-agent budget; three tasks used 6, and the unstated hand-off between orb-4p5 and orb-9tq cost a resume round. Expected effect: passes of small bugs run on 2–4 tasks.
+- **factory-plan**: a criterion that carries a decision names the entry points it must hold through (the tool, the page), and coverage checks every intake decision at that level. Because decisions 1 and 2 were tested only at the helper; three reviews passed them and the validator broke both through MCP and a real page (orb-5cr, orb-69p), a whole round. Expected effect: no validator bug that a decision's own criterion should have named.
+- **factory-plan (scouting)**: lanes name paths that exist; the scout greps for other copies of the code being fixed and for the consumer of any contract the fix relies on. Because builders found a second licence regex (orb-40g) and shukka's shallow smoke checkout mid-run (a cross-repo release, v1.1.3). Expected effect: such work is in the plan, not found by a builder.
+- **factory-run**: fix-now bugs go to the lane's original builder, continued, not a new agent. Because orb-9tq's builder fixed three validator bugs in 3 minutes for 0 extra agents. Expected effect: fix rounds add no agents.
+- **factory-run (Resuming)**: at the start of a run, close sets labelled `factory:awaiting-merge` whose pull request has merged. Because orb-dn8 merged on Nov 26 and sat open with 14 issues for two days. Expected effect: no merged work left open.
+- **factory-ship**: close covered issues too, in dependency order. Because `bd close` refused 5 of 13 orb-dn8 tasks behind still-open blockers.
 ## 2026-11-28 — what the koujou-ui board work still showed (kj-xfm.12 to .17)
 
 The same day's direct work on the board went on: nine more pull requests, shipped with the new `koujou ship`. What it showed:

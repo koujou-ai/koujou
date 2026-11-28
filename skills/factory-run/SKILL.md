@@ -201,7 +201,7 @@ Commands are in the beads reference. Every bug filed here, deferred ones as much
 
 ### The fix loop
 
-Fix-now bugs go back to step 1 as ready tasks, all of a round's bugs at once (one builder may take several in the same lane; a few-line fix with a known cause you make yourself, as in *Small fixes go small*); then rebuild, restart and validate again. From the second round on the validator re-runs the fixed bugs' steps, whatever those fixes touched, and the epic's success criteria, not everything.
+Fix-now bugs go back to step 1 as ready tasks, all of a round's bugs at once (one builder may take several in the same lane; a few-line fix with a known cause you make yourself, as in *Small fixes go small*). Give a lane's bugs to the builder that built the lane when it can still be continued (SendMessage, in a fresh worktree cut from the epic branch, `koujou spawned <bug> --role builder --resumed`): it knows the code, and it is not a new agent. On Orbitary pass 1 that builder fixed three validator bugs in 3 minutes; then rebuild, restart and validate again. From the second round on the validator re-runs the fixed bugs' steps, whatever those fixes touched, and the epic's success criteria, not everything.
 
 **Bugs stack.** A builder sent to fix a bug sometimes finds that it cannot be fixed where it shows: the cause is a deeper defect, in another lane or larger than the bug. It reports `status: blocked` with `blocked_by`. File that defect as its own `bug` bead, child of the epic, and put it underneath the first: `bd dep add <bug> <deeper bug>`. The first bug leaves `bd ready`; the deeper one is built, reviewed and landed; closing it brings the first back to the top, and its builder continues. The same holds one level further down. Nothing here needs a counter: the dependency graph is the stack, and `bd ready` is its top.
 
@@ -253,5 +253,8 @@ Lead with the outcome in one sentence: shipped, partially shipped, or stopped. T
 If the run now stops for those answers, `koujou wait <epic or run record> start`.
 
 ## Resuming
+
+At the start of any run, and when resuming, look for work that shipped while no session watched: for each set labelled `factory:awaiting-merge`, check its pull request (`gh pr view <n> --json state,mergedAt`); a merged one is closed now, as `factory-ship` step 5 would have. On Orbitary an epic merged on Nov 26 sat with fourteen issues "waiting for merge" for two days.
+
 
 All state is in beads and git, so a run can be picked up in a new session: `bd show <epic> --json` for the round counter, `bd list --parent <epic> --status in_progress` for tasks that were in flight (check their worktrees and mailboxes, then re-review or re-brief), `bd gate list` for what is waiting on the user, and `bd list --label factory:awaiting-merge` for work that is built and waiting to ship (`factory-ship`).
