@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # koujou — the software factory's command line.
 #   koujou init        set up the current project: beads, AGENTS.md, CLAUDE.md, FACTORY.md
-#   koujou doctor      check the installation and the current project
+#   koujou doctor      check the installation and the current project (warns where FACTORY.md has gone stale)
 #   koujou accept <task-id>... | --parent <epic-id> | --label <label>   run tasks' acceptance tests
 #   koujou accept --red <task-id> --base <ref>   prove the task's tests fail without its change
 #   koujou times <epic-id> | --label <label>   where a run's time went, read from beads
@@ -198,6 +198,46 @@ profile_path() { local top main; top="$(git rev-parse --show-toplevel 2>/dev/nul
   if [[ -f "$top/FACTORY.md" ]]; then printf '%s' "$top/FACTORY.md"; elif [[ -f "$main/FACTORY.md" ]]; then printf '%s' "$main/FACTORY.md"; else return 1; fi; }
 profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
 profile_base() { local b; b="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$1" | head -1)"; printf '%s' "${b:-main}"; }
+
+# The tracker: which .beads every bd call should use. bd looks only in the current repository, so from a code repository
+# nested in a workspace repository that holds beads, or from that code repository's worktrees wherever they live, it
+# finds none. find_tracker exports BEADS_DIR for koujou and the python helpers it runs (their bd calls inherit it), in
+# this order: BEADS_DIR already set; whatever bd finds here itself (a tracker worktree resolves through bd's own
+# redirect); FACTORY.md's `- Tracker:` line (relative to the repository's main checkout); the nearest directory above
+# the current one with a .beads bd can open; the same walk from the main checkout of this repository.
+tracker_at() { # tracker_at <dir>: the .beads bd resolves from <dir>, or fail
+  (cd "$1" 2>/dev/null && env -u BEADS_DIR bd where --json 2>/dev/null) | python3 -c 'import json,sys; print(json.load(sys.stdin)["path"])' 2>/dev/null
+}
+tracker_above() { # tracker_above <dir>: walk up from <dir> to the first directory holding a .beads bd can open
+  local d="$1" t
+  while [[ -n "$d" ]]; do
+    if [[ -d "$d/.beads" ]] && t="$(tracker_at "$d")"; then printf '%s' "$t"; return 0; fi
+    [[ "$d" == / ]] && return 1; d="$(dirname "$d")"
+  done; return 1
+}
+tracker_declared() { # the Tracker line of FACTORY.md: a .beads directory or the directory holding one
+  local profile line p main
+  profile="$(profile_path 2>/dev/null)" || return 1
+  line="$(grep -m1 '^- Tracker:' "$profile")" || return 1; line="${line#- Tracker:}"
+  if [[ "$line" == *'`'* ]]; then p="$(printf '%s' "$line" | cut -d'`' -f2)"; else read -r p _ <<< "$line"; fi
+  [[ -n "$p" ]] || return 1
+  p="${p/#\~/$HOME}"
+  if [[ "$p" != /* ]]; then main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"; p="${main:-$(dirname "$profile")}/$p"; fi
+  [[ "$(basename "$p")" == .beads ]] && p="$(dirname "$p")"
+  tracker_at "$p"
+}
+find_tracker() {
+  [[ -n "${BEADS_DIR:-}" ]] && return 0
+  command -v bd >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || return 0
+  local top main t=""
+  top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [[ -n "$top" && -d "$top/.beads" ]] || tracker_at . >/dev/null; then return 0; fi
+  t="$(tracker_declared)" || t="$(tracker_above "$PWD")" || {
+    main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    [[ -n "$main" ]] && t="$(tracker_above "$main")"; } || true
+  [[ -n "$t" ]] && export BEADS_DIR="$t"
+  return 0
+}
 
 cmd_direct() { # a bead for Direct-lane work: it is on the board while it is done, and closed with its evidence
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
@@ -411,6 +451,30 @@ cmd_awake() { # keep the machine awake for a long run; sleep stalls agents and m
   esac
 }
 
+warn() { printf '  WARN  %s\n' "$*"; }
+profile_lint() { # a profile gone stale against the factory's rules: warnings with the line, never a failure on their own
+  local f="$1" n line
+  # The factory merges a pull request as soon as it is mergeable (factory-ship); a profile still saying otherwise was
+  # usually written before that rule, and holds every ship at a question nobody needs to answer.
+  while IFS=: read -r n line; do
+    if printf '%s' "$line" | grep -Eqi 'approv|^- Merge: *(the )?user'; then
+      warn "$f:$n: \"$line\" — the factory merges as soon as the pull request is mergeable (factory-ship); keep this only if the user asked for it, else refresh the line"
+    fi
+  done < <(grep -n '^- Merge:' "$f" || true)
+  # Deploy rows that name a script the repository no longer has: the deploy step would fail at ship time.
+  local dir rundir tok
+  dir="$(cd "$(dirname "$f")" && pwd)"
+  rundir="$(sed -n 's/^Run from `\([^`]*\)`.*/\1/p' "$f" | head -1)"
+  while IFS=: read -r n line; do
+    for tok in $(printf '%s' "${line#|*|}" | sed -E 's#[a-z]+://[^ `|)]*##g' | grep -oE '[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.(sh|bash|py|js|mjs|cjs|ts|rb|pl)([^A-Za-z0-9_.]|$)' | sed -E 's/[^A-Za-z0-9_]$//' || true); do
+      local p="${tok/#\~/$HOME}"
+      if [[ "$p" == /* ]]; then [[ -e "$p" ]] && continue
+      else [[ -e "$dir/$p" || ( -n "$rundir" && -e "$dir/$rundir/$p" ) ]] && continue; fi
+      warn "$f:$n: the $(printf '%s' "$line" | cut -d'|' -f2 | sed 's/^ *//;s/ *$//') row names $tok, which does not exist here; refresh the row"
+    done
+  done < <(grep -nE '^\| (Deploy|Watch a deploy|Post-deploy smoke) \|' "$f" || true)
+}
+
 cmd_doctor() {
   PROBLEMS=0
   say "Installation"
@@ -418,7 +482,9 @@ cmd_doctor() {
   [[ -L "$SKILLS/factory" ]] && ok "skills linked" || bad "skills not linked — run: koujou link"
   [[ -L "$AGENTS" ]] && ok "agents linked" || bad "agents not linked — run: koujou link"
   say "Project ($PWD)"
-  [[ -d .beads ]] && ok ".beads/" || bad "no .beads/ — run: koujou init"
+  if [[ -d .beads ]]; then ok ".beads/"
+  elif [[ -n "${BEADS_DIR:-}" ]]; then ok "tracker: $BEADS_DIR"
+  else bad "no .beads/ here or above — run: koujou init (or name the tracker in FACTORY.md: - Tracker: <path>)"; fi
   if [[ -f FACTORY.md ]]; then
     if grep -q '<One paragraph' FACTORY.md; then bad "FACTORY.md is still the template — run /factory-setup in Claude Code"
     else
@@ -430,6 +496,7 @@ cmd_doctor() {
       grep -q '^- Merge:' FACTORY.md || missing="$missing, a 'Merge:' line in Git policy (who merges the pull request)"
       grep -q 'max_rebases' FACTORY.md || missing="$missing, max_rebases in Limits"
       if [[ -n "$missing" ]]; then bad "FACTORY.md predates this version of the factory. Missing:${missing#,}. Run /factory-setup to refresh it"; else ok "FACTORY.md"; fi
+      profile_lint FACTORY.md
     fi
   else bad "no FACTORY.md — run: koujou init"; fi
   if [[ -f AGENTS.md ]] && grep -qF "$BEGIN" AGENTS.md; then
@@ -440,6 +507,9 @@ cmd_doctor() {
   [[ $PROBLEMS == 0 ]] && say "All good." || { say "$PROBLEMS thing(s) to fix."; exit 1; }
 }
 
+case "${1:-}" in   # every command that reads or writes beads looks for the tracker first
+  times|accept|wait|ready|spawned|reported|status|converge|budget|direct|ship|tidy|doctor) find_tracker;;
+esac
 case "${1:-}" in
   init) shift; cmd_init "$@";;
   doctor) cmd_doctor;;

@@ -99,6 +99,7 @@ Beyond the product's own modules, give a row to what a change can break outside 
 ## Beads
 
 - Prefix: `<xx>`; sync: <local only | pushes to remote — use `--sandbox` for trials>
+- Tracker: `<leave out when beads is in this repository | the directory holding .beads, absolute or relative to this repository's main checkout>`   <!-- for code kept apart from the tracker; koujou exports it as BEADS_DIR, and bd run by hand from here needs BEADS_DIR set to it -->
 - Project conventions that differ from the factory defaults: <...>
 
 ## Limits
