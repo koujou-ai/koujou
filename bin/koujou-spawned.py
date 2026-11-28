@@ -141,6 +141,16 @@ def reported(args):
         gone = parts if not role else [p for p in parts if p.startswith(role + "@")][:1]  # the oldest of that role
         keep = [p for p in parts if p not in gone]
         bd("update", i, *rewrite(meta, keep, [(p, now, outcome or "reported") for p in gone]), *flags)
+        if not gone and role and outcome:
+            # Already ended by its stage stamp (built_at, reviewed_at, validated_at), which logged it with the stage as
+            # its outcome; the agent's own report is the better word, so it replaces that on its latest entry.
+            log = json.loads(((show(i) or {}).get("metadata") or {}).get("agent_log") or "[]")
+            last = next((e for e in reversed(log) if e.get("role") == role), None)
+            if last is not None:
+                last["outcome"] = outcome
+                bd("update", i, "--set-metadata", "agent_log=" + json.dumps(log, separators=(",", ":")), *flags)
+                print(f"{i}: {role} had already ended at its stage stamp; its logged outcome is now {outcome}")
+                continue
         print(f"{i}: {len(keep)} agent(s) still live")
 
 

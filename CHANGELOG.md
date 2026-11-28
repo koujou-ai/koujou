@@ -2,6 +2,16 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-28 — the kj-xfm checklist: what the rest of the Orbitary session showed
+
+Closes the epic kj-xfm. Code items have their own entries below (ship, tidy, tracker discovery and doctor, the agent log). The rest:
+
+- **agents/factory-validator, profile template, factory-adopt**: the validator builds the product the way the deployed build is made (a new `CI build environment` row: build-time variables, nothing CI cannot reach). Because Orbitary's sitemap validated locally and shipped without its stations: the CI build has no database (orb-vin). Expected effect: no bug that only the CI build has.
+- **factory-retro**: the retro edits the factory in a worktree on a branch from `origin/main`, tests and demos there, and ships by pull request; never the linked checkout. Because a second session was editing the same files mid-retro on 2026-11-28. Expected effect: no hand-moved edits, no conflicts in the live checkout.
+- **factory-run, factory-retro, beads reference**: lessons about the factory are filed at once as `factory:lesson` beads in the factory's tracker; the retro starts from them and closes what it acts on. Because the run's notes lived in a scratch file and were re-filed by hand. Expected effect: no lesson lost with a session.
+- **factory-plan, factory-run**: a criterion only the deployed system can show is marked `post-deploy` with its live check; when every criterion is, no validator is spawned and `koujou ship --verify` runs the check. Because Orbitary pass 2's validator was skipped by judgement. Expected effect: the call is the plan's, written down.
+- **From the demo of this branch** (both scenarios passed, 23/23 and 17/17, faster than the baselines): `koujou ship` merges locally when the profile has no remote (it tried to push); `reported --outcome` after a stage stamp replaces the logged outcome (it was lost); `koujou tidy` says a validated, unshipped epic needs shipping, not closing; `koujou help` prints the whole header; test and demo runs file no lessons. Two more findings are open as `factory:lesson` beads.
+
 ## 2026-11-28 — what each agent is for, and what became of it (kj-xfm.18)
 
 - **bin/koujou-spawned.py, -status.py, -times.py, factory-run, koujou-ui**: `koujou spawned --role <r> --for "<brief>"` records what the agent is for (`agent_brief`, keyed by `role@start`, so `agent_live` keeps its format for older readers), and an agent that ends (`koujou reported --outcome done|blocked|fail|pass`, or its stage stamped) goes on the issue's `agent_log` with role, brief, start, end and outcome; a resumed agent keeps its brief and is marked resumed. `koujou status` shows each live agent's brief, `koujou times` lists the finished agents, and the board's Agents view shows both. Because the board showed a role, an issue and a clock, and once an agent finished only a count survived: what it had been doing and how it ended had to be dug out of the session. Expected effect: the next run's retro reads who did what, for how long and with what result from `koujou times`, not from the transcript.

@@ -154,7 +154,11 @@ def main(args):
     for d in issues:
         kids = children.get(d["id"], [])
         if d.get("issue_type") == "epic" and d.get("status") in LIVE and kids and all(by_id[k].get("status") == "closed" for k in kids if k in by_id):
-            flag(d["id"], f"epic with all {len(kids)} children closed", f"bd close {d['id']} -r {q('every child closed')}")
+            m = d.get("metadata") or {}
+            if m.get("validated_at") and not m.get("shipped_at"):
+                flag(d["id"], f"epic with all {len(kids)} children closed, validated but not shipped", "ship it: factory-ship (do not close it before its branch is merged)")
+            else:
+                flag(d["id"], f"epic with all {len(kids)} children closed", f"bd close {d['id']} -r {q('every child closed')}")
 
     # 3. in progress, no lease, no live agent
     now = datetime.now(timezone.utc)

@@ -319,6 +319,19 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   fi
   title="${title:-$(git log -1 --format=%s "$branch")}"
   local by_user=0; [[ "$merges" == *"Merge: user"* ]] && by_user=1
+  # No remote (the profile's Push says never, its Integration is a local merge, or there is no origin): the branch is
+  # merged into the base in the main checkout, as factory-ship's table says, instead of pushed (seen in the demo).
+  local integ local_merge=0 handover=0; integ="$(grep -m1 '^- Integration:' "$profile" || true)"
+  if grep -qiE '^- Push:.*(never|no remote)' "$profile" || [[ "$integ" == *"local merge"* ]] || ! git remote get-url origin >/dev/null 2>&1; then local_merge=1; fi
+  [[ "$integ" == *"hand over"* ]] && handover=1
+  if [[ $dry == 1 && ( $local_merge == 1 || $handover == 1 ) ]]; then
+    [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
+    if [[ $handover == 1 ]]; then say "would: hand over $branch (the profile says the branch is handed over)"; return 0; fi
+    say "would: merge $branch into $base in $main (no remote: the profile merges locally)"
+    [[ -n "$bead" ]] && say "would: close $bead"
+    [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
+    return 0
+  fi
   if [[ $dry == 1 ]]; then
     [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
     say "would: push $branch"
@@ -329,6 +342,20 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
     if [[ -n "$ci" ]]; then say "would: watch the deploy run the merge starts on $base${workflow:+ ($workflow)}"; fi
     if [[ -n "$cmd" ]]; then say "would: $([[ $deploy == 1 ]] && echo "deploy in $main" || echo "print the deploy command"): $cmd"; fi
     [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
+    return 0
+  fi
+  if [[ $local_merge == 1 || $handover == 1 ]]; then
+    if [[ $gated == 1 && -n "$gate" ]]; then
+      say "gate: $gate"
+      (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not merged (run it to see why: $gate)"; exit 1; }
+    fi
+    if [[ $handover == 1 ]]; then say "the profile says the branch is handed over: $branch is ready, not merged"; return 0; fi
+    [[ "$(git -C "$main" branch --show-current)" == "$base" ]] || { say "the main checkout ($main) is not on $base: check it out there, then ship"; exit 1; }
+    [[ -z "$(git -C "$main" status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes in $main: the local merge needs it clean"; exit 1; }
+    git -C "$main" merge -q --no-ff "$branch" -m "Merge $branch: $title" || { git -C "$main" merge --abort 2>/dev/null; say "the merge into $base conflicts: rebase $branch onto $base, then ship"; exit 1; }
+    sha="$(git -C "$main" rev-parse --short HEAD)"; say "merged $branch into $base locally at $sha"
+    [[ -n "$bead" ]] && bd close "$bead" -r "merged locally into $base at $sha: $title" >/dev/null 2>&1 && say "closed $bead"
+    if [[ ${#verify[@]} -gt 0 ]]; then (cd "$main" && ship_verify "$verify_for" "${verify[@]}") || exit 1; fi
     return 0
   fi
   command -v gh >/dev/null 2>&1 || { say "gh (GitHub CLI) is not installed"; exit 1; }
