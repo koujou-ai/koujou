@@ -531,5 +531,5 @@ case "${1:-}" in
   update) cmd_update;;
   link) cmd_link;;
   uninstall) cmd_uninstall;;
-  *) sed -n '2,20p' "$self" | sed 's/^# \{0,1\}//';;
+  *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$self" | sed 's/^# \{0,1\}//';; # the whole header, however long it grows
 esac
