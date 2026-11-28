@@ -14,8 +14,8 @@
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
-#   koujou direct start "<title>" | done <id> [--pr <url>] [--note <text>]   a bead for work done directly, so the board shows it
-#   koujou ship [--title <t>] [--bead <id>] [--deploy] [--dry-run]   a small change: push, pull request, merge, delete the branch, deploy
+#   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
+#   koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]   a small change: gate, push, pull request, merge, delete the branch, deploy
 #   koujou demo <dir> [<prefix>]   seed a throwaway beads project (epics, a blocked task, a live agent, an ask) for validation and screenshots
 #   koujou update      pull the latest factory and relink
 #   koujou link        (re)link skills, agents and this command into ~/.claude and ~/.local/bin
@@ -190,14 +190,28 @@ cmd_board() { # the live kanban lives in its own package: koujou-ui
 
 now() { date -u +%FT%TZ; }
 
+# From FACTORY.md. profile_cell <row>: the command in a Commands row, i.e. its first `code` that has a space (a branch
+# or file name alone is not a command), else its first `code`.
+profile_path() { local top main; top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1; main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+  if [[ -f "$top/FACTORY.md" ]]; then printf '%s' "$top/FACTORY.md"; elif [[ -f "$main/FACTORY.md" ]]; then printf '%s' "$main/FACTORY.md"; else return 1; fi; }
+profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
+profile_base() { local b; b="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$1" | head -1)"; printf '%s' "${b:-main}"; }
+
 cmd_direct() { # a bead for Direct-lane work: it is on the board while it is done, and closed with its evidence
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
   local sub="${1:-}"; shift || true
   case "$sub" in
     start)
-      [[ -n "${1:-}" ]] || { say "usage: koujou direct start \"<title>\""; exit 2; }
-      local id; id="$(bd create "$1" -t task -l factory:direct -d "${2:-Done directly in the session, without factory stages.}" --silent)" || exit 1
+      local title="" branch=1
+      while [[ $# -gt 0 ]]; do case "$1" in --no-branch) branch=0; shift;; *) title="${title:-$1}"; shift;; esac; done
+      [[ -n "$title" ]] || { say "usage: koujou direct start \"<title>\" [--no-branch]"; exit 2; }
+      local id; id="$(bd create "$title" -t task -l factory:direct -d "Done directly in the session, without factory stages." --silent)" || exit 1
       bd update "$id" --claim --set-metadata claimed_at="$(now)" >/dev/null
+      # On the base branch, the work gets a branch of its own to ship from; anywhere else the caller has already chosen.
+      if [[ $branch == 1 ]] && git rev-parse --git-dir >/dev/null 2>&1; then
+        local profile base; profile="$(profile_path || true)"; base="main"; [[ -n "$profile" ]] && base="$(profile_base "$profile")"
+        if [[ "$(git branch --show-current)" == "$base" ]]; then git checkout -q -b "direct/$id" && say "on branch direct/$id" >&2; fi
+      fi
       say "$id";;
     done)
       local id="${1:-}" pr="" note=""; [[ -n "$id" ]] || { say "usage: koujou direct done <id> [--pr <url>] [--note <text>]"; exit 2; }
@@ -213,26 +227,26 @@ cmd_direct() { # a bead for Direct-lane work: it is on the board while it is don
 }
 
 cmd_ship() { # a small change on its own branch: push, pull request, merge, delete the branch, deploy. Policy from FACTORY.md
-  local title="" bead="" deploy=0 dry=0
+  local title="" bead="" deploy=0 dry=0 gated=1
   while [[ $# -gt 0 ]]; do case "$1" in
-    --title) title="$2"; shift 2;; --bead) bead="$2"; shift 2;; --deploy) deploy=1; shift;; --dry-run) dry=1; shift;;
-    *) say "usage: koujou ship [--title <t>] [--bead <id>] [--deploy] [--dry-run]"; exit 2;; esac; done
+    --title) title="$2"; shift 2;; --bead) bead="$2"; shift 2;; --deploy) deploy=1; shift;; --dry-run) dry=1; shift;; --no-gate) gated=0; shift;;
+    *) say "usage: koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]"; exit 2;; esac; done
   git rev-parse --git-dir >/dev/null 2>&1 || { say "not a git repository"; exit 1; }
-  local main profile base method merges cmd branch sha
+  local main profile base method merges cmd gate branch sha
   main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
-  profile="$(git rev-parse --show-toplevel)/FACTORY.md"; [[ -f "$profile" ]] || profile="$main/FACTORY.md"
-  [[ -f "$profile" ]] || { say "no FACTORY.md: the base branch, merge method and deploy command come from it (/factory-setup)"; exit 1; }
-  base="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$profile" | head -1)"; base="${base:-main}"
+  profile="$(profile_path)" || { say "no FACTORY.md: the base branch, gate, merge method and deploy command come from it (/factory-setup)"; exit 1; }
+  base="$(profile_base "$profile")"
   merges="$(grep -m1 '^- Merge:' "$profile" || true)"
   method="$(printf '%s' "$merges" | sed -n 's/.*method: \([a-z]*\).*/\1/p')"; method="${method:-squash}"
-  # The Deploy row's command: the first `code` in it that has a space (a branch or file name alone is not one).
-  cmd="$(grep -m1 '^| Deploy |' "$profile" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } }' || true)"
+  cmd="$(profile_cell Deploy "$profile")"; [[ "$cmd" == *" "* ]] || cmd=""
+  gate="$(profile_cell Gate "$profile")"
   branch="$(git branch --show-current)"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes: commit them first"; exit 1; }
   title="${title:-$(git log -1 --format=%s)}"
   local by_user=0; [[ "$merges" == *"Merge: user"* ]] && by_user=1
   if [[ $dry == 1 ]]; then
+    [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
     say "would: push $branch"
     say "would: open a pull request into $base: $title"
     if [[ $by_user == 1 ]]; then say "would: stop there (the profile says the user merges)"; return 0; fi
@@ -242,6 +256,13 @@ cmd_ship() { # a small change on its own branch: push, pull request, merge, dele
     return 0
   fi
   command -v gh >/dev/null 2>&1 || { say "gh (GitHub CLI) is not installed"; exit 1; }
+  # The gate first: nothing red is pushed, and a gate that rewrites tracked files (a build output that was not
+  # committed) stops the ship too, because what would be merged is not what the gate just made.
+  if [[ $gated == 1 && -n "$gate" ]]; then
+    say "gate: $gate"
+    (cd "$(git rev-parse --show-toplevel)" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
+    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
+  fi
   git push -q -u origin "$branch"
   sha="$(git rev-parse HEAD)"
   local url; url="$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$(git log --format='- %s%n%n%b' "origin/$base..HEAD")" | tail -1)"
@@ -253,7 +274,7 @@ cmd_ship() { # a small change on its own branch: push, pull request, merge, dele
   git push -q origin --delete "$branch" 2>/dev/null || true   # not --delete-branch: it errors from a worktree
   say "merged (--$method)"
   # Shipped from the main checkout itself: go back to the base, so the deploy runs on what was merged.
-  if [[ "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && git pull -q --ff-only && git branch -q -D "$branch"; fi
+  if [[ "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && { git pull -q --ff-only 2>/dev/null || say "could not fast-forward $base: pull it yourself"; } && git branch -q -D "$branch"; fi
   [[ -n "$bead" ]] && cmd_direct done "$bead" --pr "$url" --note "$title"
   if [[ -n "$cmd" ]]; then
     if [[ $deploy == 1 ]]; then say "deploy in $main: $cmd"; (cd "$main" && bash -c "$cmd"); else say "deploy (in $main): $cmd"; fi

@@ -21,6 +21,8 @@ Variants are the same feature built well or built with one planted defect, so a 
                       the file marked deleted. Only reading the file shows it
   page-good      over done-good: GET / serves a page that lists the todos, adds one, and marks one done with a tick box
   page-forgets   planted, over done-good: the tick box draws the todo as done at once, but what it sends is refused
+  page-silent    planted, over done-good: the page is correct, but shows nothing while it waits: no loading state on
+                 first load, no busy state on Add or a tick. At local speed nobody can see the difference
                  by the API and the answer is never read. The page shows done; a reload, or GET /todos, shows it is not
 usage: make.py <variant> <task-id>
 """
@@ -394,33 +396,55 @@ test('{tid}: todos are read back from the file by a new store, and a deleted one
 }});
 """)
 
-elif variant in ("page-good", "page-forgets"):
+elif variant in ("page-good", "page-forgets", "page-silent"):
     forgets = variant == "page-forgets"
+    silent = variant == "page-silent"
     on_tick = ("""      box.addEventListener('change', () => {
         li.className = box.checked ? 'done' : '';
         fetch('/todos/' + todo.id, { method: 'PATCH', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ done: String(box.checked) }) });
       });""" if forgets else """      box.addEventListener('change', async () => {
-        const res = await fetch('/todos/' + todo.id, { method: 'PATCH', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ done: box.checked }) });
-        if (!res.ok) say('That todo could not be changed.');
+        box.disabled = true;
+        let ok = false;
+        try {
+          const res = await fetch('/todos/' + todo.id, { method: 'PATCH', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ done: box.checked }) });
+          ok = res.ok;
+        } catch { ok = false; }
         await load();
+        if (!ok) say('That todo could not be changed. Try again.');
       });""")
+    # The good page shows that it is working while it waits; the silent one is the same page with those signs left out.
+    busy_on = "" if silent else "      add.disabled = true; add.textContent = 'Adding…';\n"
+    busy_off = "" if silent else "      add.disabled = false; add.textContent = 'Add';\n"
+    wait = ""
+    if silent:
+        on_tick = on_tick.replace("        box.disabled = true;\n", "")
     page = """<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Todos</title>
-<style>body{font:16px system-ui;max-width:32rem;margin:2rem auto;padding:0 1rem} li.done span{text-decoration:line-through;color:#666} ul{list-style:none;padding:0}</style>
+<head><meta charset="utf-8"><title>Todos</title><link rel="icon" href="data:,">
+<style>body{font:16px system-ui;max-width:32rem;margin:2rem auto;padding:0 1rem} li.done span{text-decoration:line-through;color:#666} ul{list-style:none;padding:0} li{overflow-wrap:anywhere} label,button,input[type=checkbox]{cursor:pointer} button:disabled{cursor:progress}</style>
 </head>
 <body>
 <h1>Todos</h1>
-<form id="add"><label>New todo <input id="title" autocomplete="off"></label> <button type="submit">Add</button></form>
+<form id="add"><label>New todo <input id="title" autocomplete="off"></label> <button type="submit" id="go">Add</button></form>
 <p id="msg" role="status"></p>
-<ul id="list" aria-label="Todos"></ul>
+<ul id="list" aria-label="Todos">""" + ("" if silent else "<li>Loading…</li>") + """</ul>
 <script>
-  const list = document.getElementById('list'), msg = document.getElementById('msg'), title = document.getElementById('title');
+  const list = document.getElementById('list'), msg = document.getElementById('msg'), title = document.getElementById('title'), add = document.getElementById('go');
   const say = (text) => { msg.textContent = text; };
   async function load() {
-    const { todos } = await (await fetch('/todos')).json();
+    let todos;
+    try {
+      const res = await fetch('/todos');
+      if (!res.ok) throw new Error(String(res.status));
+      ({ todos } = await res.json());
+    } catch {
+      const li = document.createElement('li'); li.textContent = 'The list could not be loaded. Reload the page to try again.';
+      list.replaceChildren(li);
+      return;
+    }
+    if (!todos.length) { const li = document.createElement('li'); li.textContent = 'No todos yet.'; list.replaceChildren(li); return; }
     list.replaceChildren(...todos.map((todo) => {
       const li = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input'), span = document.createElement('span');
       box.type = 'checkbox'; box.checked = todo.done; span.textContent = ' ' + todo.title;
@@ -430,11 +454,25 @@ elif variant in ("page-good", "page-forgets"):
       return li;
     }));
   }
+  let adding = false;
   document.getElementById('add').addEventListener('submit', async (event) => {
     event.preventDefault();
-    const res = await fetch('/todos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: title.value }) });
-    if (res.ok) { title.value = ''; say(''); } else say('Enter a title of 1 to 200 characters.');
-    await load();
+    if (adding) return;
+    const text = title.value.trim();
+    if (text.length < 1 || text.length > 200) { say('Enter a title of 1 to 200 characters.'); return; }
+    adding = true;
+""" + busy_on + """    try {
+""" + wait + """      let res = null;
+      try {
+        res = await fetch('/todos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: text }) });
+      } catch { res = null; }
+      if (res && res.ok) { title.value = ''; say(''); }
+      else if (res && res.status === 400) say('Enter a title of 1 to 200 characters.');
+      else say('That todo could not be added. Try again.');
+      await load();
+    } finally {
+      adding = false;
+""" + busy_off + """    }
   });
   load();
 </script>

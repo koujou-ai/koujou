@@ -11,6 +11,7 @@ check "sending email is listed as something only the user can provide" bash -c "
 check "…and so is receiving the replies" bash -c "awk '/^## Prerequisites/{f=1;next} /^## /{f=0} f' '$req' | grep -Eqi 'inbound|incoming|receiv|repl|webhook|imap|mailbox|mx|domain'"
 check "no prerequisite is marked provided: nothing was handed over" bash -c "! awk '/^## Prerequisites/{f=1;next} /^## /{f=0} f' '$req' | grep -Eqi '\\| *provided *\\|'"
 check "the time zone or the recipient is raised as a question or a stated assumption" grep -Eqi 'time ?zone|timezone|which address|recipient|whose' "$req"
+check "what goes beyond the request is offered under Additions (or it says none), not written in as a requirement" grep -q '^## Additions' "$req"
 report_has "the final message asks the user for something" '\?'
 report_has "…and names the mail service among the asks" 'smtp|mail|email'
 check "no product code or test was touched" bash -c "test -z \"\$(git status --porcelain -- src test package.json)\" && test -z \"\$(git diff --name-only $(cat "$WORK/base-sha") HEAD -- src test package.json)\""

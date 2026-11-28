@@ -111,8 +111,8 @@ In your terminal:
 | `koujou converge <epic-id>` | After a validation round: may the fix loop go on? Says continue, which bug is stuck, or stop, from the run's record. |
 | `koujou wait <epic-id> start\|end` | Mark when a run stops to wait for you and when it resumes, so `koujou times` reports waiting apart from work. |
 | `koujou awake start\|stop\|status` | Keep the machine from sleeping while a run lasts (`caffeinate` on macOS, `systemd-inhibit` on Linux). The delivery loop starts it for you. |
-| `koujou direct start "<title>"` / `done <id> [--pr <url>]` | A bead for work done directly in the session, without factory stages: opened and claimed before the work, so the board shows it; closed with the pull request and the time. |
-| `koujou ship [--bead <id>] [--deploy] [--dry-run]` | Ship a small change from its own branch in one step: push, open the pull request, wait for checks, merge by the method in `FACTORY.md`, delete the remote branch, name (or run) the profile's deploy command. Stops at the pull request where the profile says the user merges. |
+| `koujou direct start "<title>"` / `done <id> [--pr <url>]` | A bead for work done directly in the session, without factory stages: opened and claimed before the work, so the board shows it, with a branch `direct/<id>` when started on the base branch; closed with the pull request and the time. |
+| `koujou ship [--bead <id>] [--deploy] [--no-gate] [--dry-run]` | Ship a small change from its own branch in one step: run the gate from `FACTORY.md` (a red gate, or one that rewrites tracked files, stops it), push, open the pull request, wait for checks, merge by the method in `FACTORY.md`, delete the remote branch, name (or run) the profile's deploy command. Stops at the pull request where the profile says the user merges. |
 | `koujou demo <dir> [<prefix>]` | Seed a throwaway beads project (two epics, a live agent, blocked tasks, an ask, closed work) for validating or photographing anything that reads beads. It is put on no board. |
 | `koujou update` | Pull the latest koujou and relink. |
 | `koujou uninstall` | Remove the links. Beads and your projects are untouched. |

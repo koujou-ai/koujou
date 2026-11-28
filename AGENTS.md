@@ -6,7 +6,7 @@ Koujou is a software factory for Claude Code: skills (`skills/factory-*`), worke
 
 | Path | What it is |
 |---|---|
-| `skills/` | The pipeline stages (`factory`, `factory-spec`, `-design`, `-plan`, `-run`, `-ship`, `-retro`, `-setup`, `-adopt`, `-new`, `-security-review`) and `skills/factory/reference/` (beads conventions, swarm protocol, blockers, profile and AGENTS templates) |
+| `skills/` | The pipeline stages (`factory`, `factory-spec`, `-design`, `-plan`, `-run`, `-ship`, `-retro`, `-setup`, `-adopt`, `-new`, `-security-review`) and `skills/factory/reference/` (beads conventions, swarm protocol, blockers, UI basics, profile and AGENTS templates) |
 | `agents/` | The workers: builder, reviewer, security, tester, validator |
 | `bin/` | `koujou` (bash, which also holds `direct`, `ship` and `demo`) and its python helpers: accept, budget, converge, ready, spawned, status, times, wait. Standard library only |
 | `tests/` | Tier 0 static checks, tier 1 CLI tests, tier 2–3 agent scenarios (`tests/README.md`) |

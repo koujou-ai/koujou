@@ -68,8 +68,8 @@ Changes to the CLI get a line in `tests/cli/test_koujou.sh` instead. A new cross
 | `agents/factory-security.md` (used by `skills/factory-security-review`, on demand) | `security-finds-traversal`, `security-passes-clean-build` |
 | `agents/factory-builder.md` | `builder-meets-acceptance`, `builder-bug-deeper-cause`, `builder-bug-in-lane` |
 | `agents/factory-tester.md` | `tester-writes-acceptance` (its tests must pass on a correct build of the feature and fail on a planted wrong one) |
-| `agents/factory-validator.md` | `validator-finds-kept-record`, `validator-passes-stored-build` (the store disagrees with the interface); `validator-finds-forgotten-tick`, `validator-passes-page` (in a real browser: a page that shows a change the API never received) |
-| `skills/factory-spec/SKILL.md` | `spec-finds-prerequisite` (a small-sounding request that needs two things only the user has; stops at its gate) |
+| `agents/factory-validator.md` | `validator-finds-kept-record`, `validator-passes-stored-build` (the store disagrees with the interface); `validator-finds-forgotten-tick`, `validator-passes-page` (in a real browser: a page that shows a change the API never received); `validator-finds-silent-wait`, with the same control (a correct page that shows nothing while it waits, which only the UI basics list catches: run with the validator as it was before the list, it passes the page without a word) |
+| `skills/factory-spec/SKILL.md` | `spec-finds-prerequisite` (a small-sounding request that needs two things only the user has; stops at its gate; what it would add beyond the request is offered under Additions, not written in) |
 | `skills/factory-plan/SKILL.md` | `plan-covers-design` (the plan judged as data: lint, swarm, acceptance commands that fail now, every row of the design owned by a task) |
 | `skills/factory-adopt/SKILL.md` | `adopt-writes-profile` (a project with its own rules and a file-backed store; the profile judged against the fixture's facts) |
 | `skills/factory/reference/swarm.md` | `builder-rebases-conflict` |

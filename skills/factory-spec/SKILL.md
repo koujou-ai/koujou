@@ -17,6 +17,7 @@ Output: `raw.md` and `requirements.md` in the work order folder (location from `
 
 3. **Find the gaps.** Work out what is still undecided and would change what gets built: who the user is, the exact behaviour at the edges, what is out of scope, what "done" looks like, constraints (performance, data, compatibility, cost, deadlines). Separate two kinds:
    - Things with a sensible default → choose it and record it as an assumption.
+   - Things the request does not ask for but you think it should have (a search that fills a list for the user, a shortcut, a second way to do the same thing) → do not put them in the requirements. List each under **Additions**, with what it would add and why you think it is worth it, for the user to take or leave at the plan gate. Unasked features cost twice: they are built, and then the user has to find them, wonder what they do and ask for them to be removed. On the koujou-ui board a folder browser and a list of auto-discovered projects were both built unasked and both cut, the owner saying: "I want our ui to be predictable and drivable without surprise." A requirement the request implies (the remove that goes with an add, the error state of a form) is not an addition; a feature the user would be surprised to find is.
    - Things only the user can decide → ask. Batch them, at most a handful, each with your recommended answer. Don't ask what you could look up.
 
 4. **Write `requirements.md`**:
@@ -49,6 +50,9 @@ Output: `raw.md` and `requirements.md` in the work order folder (location from `
    ## Constraints
    Performance, security, compatibility, data, cost.
 
+   ## Additions
+   What you would add beyond the request, each for the user to accept or strike. None of it is built unless accepted. "None." is the usual answer.
+
    ## Assumptions
    Defaults you chose; each is something the user can overturn.
 
@@ -68,7 +72,7 @@ Output: `raw.md` and `requirements.md` in the work order folder (location from `
    - Is the unhappy path covered: empty, invalid, unauthorised, failure of a dependency?
    - Does anything contradict existing behaviour or a logged decision? Say so explicitly.
 
-7. **No gate here: go on.** Continue straight to design (lane L) or plan (lane M); the user approves these requirements together with the design and plan at the plan gate, where the summary (the requirements in a line each, the assumptions, the lane, and the prerequisites as one batch of asks, each answerable with "here it is", "later", or "not this pass") is part of what they see. Stop here only for a question that would change what gets designed and has no sensible default; ask it, with your recommendation, then continue. Record answers in the Status column; verify anything provided with the cheapest real call before relying on it. The plan gate sets `status: approved`. An unavailable prerequisite does not block approval: it shapes the plan. Changes after approval are edits to this file that the user sees, never silent reinterpretation downstream.
+7. **No gate here: go on.** Continue straight to design (lane L) or plan (lane M); the user approves these requirements together with the design and plan at the plan gate, where the summary (the requirements in a line each, the assumptions, any additions offered, the lane, and the prerequisites as one batch of asks, each answerable with "here it is", "later", or "not this pass") is part of what they see. Stop here only for a question that would change what gets designed and has no sensible default; ask it, with your recommendation, then continue. Record answers in the Status column; verify anything provided with the cheapest real call before relying on it. The plan gate sets `status: approved`. An unavailable prerequisite does not block approval: it shapes the plan. Changes after approval are edits to this file that the user sees, never silent reinterpretation downstream.
 
 ## Next
 

@@ -1,0 +1,16 @@
+# UI basics
+
+For any task that changes what a person sees or clicks. The builder goes through this list on its own work before reporting done; the validator goes through it on every page the epic touched, after the criteria. Acceptance criteria say what the feature must do; this list is what every page owes its user whatever the feature is, and nobody writes it into criteria because it goes without saying. That is why it gets missed: on the first project with a real interface, an afternoon of the owner's time went on a page that showed nothing while it added a project, a dialog that opened half under the sticky header, rows that navigated on click but did not look clickable, one task shown as Open in one view and Blocked in another, and a list of suggestions nobody had asked for.
+
+Something on this list that fails is a bug like any other. It is major when a person would think the product is broken (nothing happens for seconds, a dialog cannot be read or closed, two views contradict each other), minor otherwise.
+
+1. **Waiting is shown.** Every action that waits on something (add, remove, save, open, search) shows a loading state on the control that started it, from the click until the page shows the result, and cannot be started twice in the meantime. A first load shows a loading state, never a blank page and never the empty state ("nothing here yet") before the data has arrived. To see it, slow the response down (throttle the network, or delay the route) and watch what the page does while it waits.
+2. **Every state exists.** Loading, empty, error (it says what failed and what to do next), one item, many items, a very long title. Look at each, not only the state the fixture happens to produce.
+3. **Layers.** Open every dialog, menu, popover and tooltip with the page's sticky or fixed parts in place, in a short window. Nothing opens under another layer or off the screen; a dialog closes with its button and with Escape, and the page behind it is where you left it.
+4. **What can be clicked looks it.** A pointer cursor, a hover state, a visible focus ring; the whole row if the row navigates. What cannot be clicked does not look as if it could.
+5. **One thing looks one way.** The same status, type or term has the same word, colour and icon in every view. A value that is worked out (a status derived from dependencies, a count, a total) is the same everywhere it is shown: find one item in every view that shows it and compare.
+6. **It says where you are.** A page names what it is showing (the name, and the path or id where two things could share a name) and has a way back.
+7. **Predictable.** The page shows and changes only what was asked for: no searching, guessing or suggesting on the user's behalf unless a requirement says so. Anything that removes or overwrites asks first, the same way everywhere it can be done.
+8. **Window sizes.** Narrow and short: nothing is cut off without a way to scroll to it; what is meant to stay in view stays.
+9. **Themes and motion**, where the project has them: light and dark both readable; with reduced motion asked for, nothing essential depends on an animation.
+10. **A clean console.** No errors or failed requests while doing any of the above.
