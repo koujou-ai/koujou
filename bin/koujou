@@ -9,8 +9,8 @@
 #   koujou board start|stop|install|tui|add <path>   the live kanban (koujou-ui, a separate package)
 #   koujou status [<epic-id> | --label <label>]   one screen: runs, budget, live agents past their box, asks, strays
 #   koujou tidy [--repo <code repo>] [--base <branch>]   beads that look stale (shipped, done, abandoned), with the command that fixes each; changes nothing
-#   koujou spawned <id>... [--role <role>] [--resumed]   count an agent run (--role tracks it live; --resumed: live again, not counted)
-#   koujou reported <id> --role <role> | --all   that agent (or every agent on it) has reported; no longer live
+#   koujou spawned <id>... [--role <role>] [--for "<brief>"] [--resumed]   count an agent run (--role tracks it live, --for says what it is for; --resumed: live again, not counted)
+#   koujou reported <id> --role <role> [--outcome done|blocked|fail|pass] | --all   that agent (or every agent on it) has reported; no longer live, and logged on the issue
 #   koujou budget <epic-id> | --label <label>   is the run inside its budget of agents and time? (spawned checks it too)
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you

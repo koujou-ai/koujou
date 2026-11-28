@@ -2,7 +2,8 @@
 """koujou status [<epic-id> | --label <label>] — where things stand, on one screen.
 
 For each run in progress (an epic, or a pass's run record), or the one named: tasks done, in flight, ready and
-waiting; the budget; every live agent with its age, flagged OVER BOX past its time box. Then what is waiting on the
+waiting; the budget; every live agent with its age, flagged OVER BOX past its time box, and what it is for (its
+`koujou spawned --for` brief). Then what is waiting on the
 user and what is stuck, across the tracker. Then stray processes: anything still running in a task worktree, which
 after a run is a worker's leftover (one builder's `cat` waited on stdin for 63 hours). Read-only."""
 import importlib.util
@@ -101,10 +102,14 @@ def main(args):
         print(f"{name}\n  tasks: {closed} closed, {landed} landed awaiting merge, {flight} in flight, {opened} open")
         print("  " + budget.check(sel)[1])
         for d in issues:
-            for role, t in spawned.live_agents(d.get("metadata") or {}):
+            meta = d.get("metadata") or {}
+            for role, t in spawned.live_agents(meta):
                 box = spawned.BOX.get(role, 60)
                 over = (datetime.now(timezone.utc) - t).total_seconds() > box * 60
                 print(f"  agent  {d['id']} {role} for {age(t)}" + (f"  OVER BOX ({box}m): is it alive? stop and replace it" if over else ""))
+                brief = spawned.briefs(meta).get(f"{role}@{t.strftime(spawned.FMT)}")
+                if brief:
+                    print(f"         for: {brief}")
     if not shown_any:
         print("no run in progress")
     asks = bd("list", "--label", "factory:needs-user", "--status", "open", "--limit", "0")

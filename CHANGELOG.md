@@ -2,6 +2,10 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-28 — what each agent is for, and what became of it (kj-xfm.18)
+
+- **bin/koujou-spawned.py, -status.py, -times.py, factory-run, koujou-ui**: `koujou spawned --role <r> --for "<brief>"` records what the agent is for (`agent_brief`, keyed by `role@start`, so `agent_live` keeps its format for older readers), and an agent that ends (`koujou reported --outcome done|blocked|fail|pass`, or its stage stamped) goes on the issue's `agent_log` with role, brief, start, end and outcome; a resumed agent keeps its brief and is marked resumed. `koujou status` shows each live agent's brief, `koujou times` lists the finished agents, and the board's Agents view shows both. Because the board showed a role, an issue and a clock, and once an agent finished only a count survived: what it had been doing and how it ended had to be dug out of the session. Expected effect: the next run's retro reads who did what, for how long and with what result from `koujou times`, not from the transcript.
+
 ## 2026-11-28 — koujou tidy (kj-xfm.23)
 
 - **bin/koujou-tidy.py (`koujou tidy`)**: a read-only report of beads that look stale, each with why and the `bd` command that would fix it: open but named in a commit on the base branch, an epic whose children are all closed, in progress with no lease and no live agent, an awaiting-merge set whose pull request merged, covered by a closed task. One read of the tracker and one of git. Because on Orbitary orb-tq1 shipped and stayed open, orb-dn8 merged and stayed open two days, and the owner had to ask for a sweep that was then done by hand. Expected effect: a sweep is one command, and nothing shipped stays open past the next `koujou tidy`.

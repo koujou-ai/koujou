@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""koujou times <epic-id> | --label <label> — where a factory run's time went, read from beads."""
+"""koujou times <epic-id> | --label <label> — where a factory run's time went, read from beads, and each agent that
+finished: its role, how long it ran, how it ended and what it was for (the issues' `agent_log`)."""
+import importlib.util
 import json
+import pathlib
 import subprocess
 import sys
 from datetime import datetime
@@ -49,8 +52,12 @@ def main(args):
         ids = [i["id"] for i in bd("list", "--parent", args[0], "--all", "--limit", "0")]
         title = f"{epic['id']} — {epic['title']}"
 
-    rows, firsts, lasts, runs_total, run_level = [], [], [], 0, 0
+    spec = importlib.util.spec_from_file_location("spawned", pathlib.Path(__file__).with_name("koujou-spawned.py"))
+    sp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sp)
+    rows, firsts, lasts, runs_total, run_level, finished = [], [], [], 0, 0, []
     for d in (bd("show", *ids) if ids else []):  # one call for all of them
+        finished += [(d["id"], e) for e in sp.agent_log(d.get("metadata") or {})]
         if d.get("issue_type") == "epic":
             continue
         if "factory:run" in (d.get("labels") or []):  # a pass's run record stands in for the epic
@@ -122,6 +129,15 @@ def main(args):
                  else (" (tasks only; none counted for the run itself: security lenses and validators go on the epic,"
                        " `koujou spawned <epic>`)" if epic and ((epic.get("metadata") or {}).get("security_at")
                                                                or (epic.get("metadata") or {}).get("validated_at")) else "")))
+    if epic and epic["id"] not in ids:
+        finished += [(epic["id"], e) for e in sp.agent_log(epic.get("metadata") or {})]
+    if finished:
+        finished.sort(key=lambda f: str(f[1].get("end") or ""))
+        print(f"  agents finished: {len(finished)}")
+        for i, e in finished:
+            print(f"    {i}  {str(e.get('role', '?')):<11} {fmt(dur(ts(e.get('start')), ts(e.get('end')))):>6}  "
+                  f"{str(e.get('outcome') or '-'):<9}" + (" (resumed)" if e.get("resumed") else "")
+                  + (f"  {e['brief']}" if e.get("brief") else ""))
     print("  build = claim to builder done (incl. retries) · review = to review pass · "
           "queue = to landing on the epic branch · '-' = not recorded")
 

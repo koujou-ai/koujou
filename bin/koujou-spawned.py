@@ -6,7 +6,12 @@ their head; `koujou times` and the budget in `koujou converge` read it.
 
 After counting it checks the run's budget (koujou budget) and exits 3, with the reason, when the run is over it:
 the spawn is still counted, but the orchestrator must go to the user before starting it, and does not count it
-again once the user raises the budget. An issue with no epic, pass label or parent is counted but has no budget."""
+again once the user raises the budget. An issue with no epic, pass label or parent is counted but has no budget.
+
+With --role it also marks the agent live (`agent_live`, "role@start,…"), and `--for "<one-line brief>"` records
+what it is for (`agent_brief`, a JSON object keyed by "role@start", kept apart so readers of agent_live are unchanged).
+When the agent ends (koujou reported, or its stage stamped: built_at, reviewed_at, validated_at) an entry goes on the
+issue's `agent_log`: a JSON list of {role, brief, start, end, outcome[, resumed]}."""
 import importlib.util
 import json
 import pathlib
@@ -20,42 +25,122 @@ BOX = {"builder": 60, "reviewer": 30, "epic-review": 45, "validator": 60, "teste
 DONE_STAMP = {"builder": "built_at", "reviewer": "reviewed_at", "validator": "validated_at"}
 
 
+OUTCOMES = ("done", "blocked", "fail", "pass")
+FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def bd(*a):
+    """Every tracker call goes through here."""
+    return subprocess.run(["bd", *a], capture_output=True, text=True)
+
+
+def show(i):
+    out = bd("show", i, "--json", "--readonly")
+    return (json.loads(out.stdout or "[]") or [None])[0] if out.returncode == 0 else None
+
+
+def _t(v):
+    try:
+        return datetime.strptime(str(v), FMT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _json(v, empty):
+    """A metadata value holding JSON: beads keeps it as a string; anything unreadable counts as empty."""
+    if isinstance(v, type(empty)):
+        return v
+    try:
+        got = json.loads(v) if v else empty
+    except (TypeError, ValueError):
+        return empty
+    return got if isinstance(got, type(empty)) else empty
+
+
+def briefs(meta):
+    """{"role@start": brief} from the `agent_brief` metadata."""
+    return _json(meta.get("agent_brief"), {})
+
+
+def agent_log(meta):
+    """The finished agents: the `agent_log` entries, then any agent still in agent_live whose stage has been stamped
+    since it started (it ended then, though nobody has written its entry yet)."""
+    log = [e for e in _json(meta.get("agent_log"), []) if isinstance(e, dict)]
+    return log + _ended(meta, log)
+
+
+def _ended(meta, log):
+    have = {(e.get("role"), e.get("start")) for e in log}
+    out = []
+    for part in str(meta.get("agent_live") or "").split(","):
+        role, _, at = part.partition("@")
+        t, stamp = _t(at), meta.get(DONE_STAMP.get(role, ""))
+        if t and _t(stamp) and _t(stamp) >= t and (role, at) not in have:
+            out.append(_entry(meta, role, at, stamp, DONE_STAMP[role].replace("_at", "")))
+    return out
+
+
+def _entry(meta, role, at, end, outcome):
+    e = {"role": role, "brief": briefs(meta).get(f"{role}@{at}", ""), "start": at, "end": end, "outcome": outcome}
+    if f"{role}@{at}" in _json(meta.get("agent_resumed"), []):
+        e["resumed"] = True
+    return e
+
+
 def live_agents(meta):
     """[(role, started datetime)] from the `agent_live` metadata, less those whose stage has since been stamped."""
     out = []
     for part in str(meta.get("agent_live") or "").split(","):
         role, _, at = part.partition("@")
-        try:
-            t = datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        except ValueError:
+        t = _t(at)
+        if not t:
             continue
-        stamp = meta.get(DONE_STAMP.get(role, ""))
-        try:
-            if stamp and datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) >= t:
-                continue
-        except ValueError:
-            pass
+        stamp = _t(meta.get(DONE_STAMP.get(role, "")))
+        if stamp and stamp >= t:
+            continue
         out.append((role, t))
     return out
 
 
+def rewrite(meta, live, ended):
+    """--set-metadata flags that leave `live` ("role@start" strings) live and log `ended` [(role@start, end, outcome)],
+    plus every agent its stage stamp has ended; briefs and resumed marks of agents no longer live are dropped."""
+    log = [e for e in _json(meta.get("agent_log"), []) if isinstance(e, dict)]
+    log += _ended(meta, log)
+    have = {(e.get("role"), e.get("start")) for e in log}
+    for key, end, outcome in ended:
+        role, _, at = key.partition("@")
+        if (role, at) not in have:
+            log.append(_entry(meta, role, at, end, outcome))
+            have.add((role, at))
+    b = {k: v for k, v in briefs(meta).items() if k in live}
+    resumed = [k for k in _json(meta.get("agent_resumed"), []) if k in live]
+    return ["--set-metadata", "agent_live=" + ",".join(live), "--set-metadata", "agent_brief=" + json.dumps(b),
+            "--set-metadata", "agent_resumed=" + json.dumps(resumed), "--set-metadata", "agent_log=" + json.dumps(log)]
+
+
 def reported(args):
-    """koujou reported <id> [--role <role>]: the agent has reported; it is no longer live."""
-    role = args[args.index("--role") + 1] if "--role" in args and args.index("--role") + 1 < len(args) else None
-    ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] != "--role")]
-    flags = [a for a in args if a.startswith("-") and a not in ("--role", "--all")]
+    """koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] | --all: the agent has reported; it is
+    no longer live, and goes on the issue's agent_log with that outcome ("reported" when none is given)."""
+    def opt(name):
+        return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+    role, outcome = opt("--role"), opt("--outcome")
+    ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("--role", "--outcome"))]
+    flags = [a for a in args if a.startswith("-") and a not in ("--role", "--all", "--outcome")]
     if not ids or not (role or "--all" in args):
-        sys.exit("usage: koujou reported <id>... --role <role> | --all")
+        sys.exit("usage: koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] | --all")
+    if outcome is not None and outcome not in OUTCOMES:
+        sys.exit(f"--outcome is one of: {', '.join(OUTCOMES)}")
+    now = datetime.now(timezone.utc).strftime(FMT)
     for i in ids:
-        shown = json.loads(subprocess.run(["bd", "show", i, "--json", "--readonly"], capture_output=True, text=True).stdout or "[]")
+        shown = show(i)
         if not shown:
             sys.exit(f"no issue {i}")
-        parts = [p for p in str((shown[0].get("metadata") or {}).get("agent_live") or "").split(",") if p]
-        keep = []
-        if role:  # drop the oldest live agent of that role, keep the rest
-            mine = [k for k, p in enumerate(parts) if p.startswith(role + "@")]
-            keep = [p for k, p in enumerate(parts) if not mine or k != mine[0]]
-        subprocess.run(["bd", "update", i, "--set-metadata", "agent_live=" + ",".join(keep), *flags], capture_output=True, text=True)
+        meta = shown.get("metadata") or {}
+        parts = [f"{r}@{t.strftime(FMT)}" for r, t in live_agents(meta)]
+        gone = parts if not role else [p for p in parts if p.startswith(role + "@")][:1]  # the oldest of that role
+        keep = [p for p in parts if p not in gone]
+        bd("update", i, *rewrite(meta, keep, [(p, now, outcome or "reported") for p in gone]), *flags)
         print(f"{i}: {len(keep)} agent(s) still live")
 
 
@@ -78,6 +163,11 @@ def main(args):
     role = None
     resumed = "--resumed" in args
     args = [a for a in args if a != "--resumed"]
+    brief = None
+    if "--for" in args:
+        k = args.index("--for")
+        brief = " ".join(str(args[k + 1] if k + 1 < len(args) else "").split())[:200]
+        args = args[:k] + args[k + 2:]
     if "--role" in args:
         k = args.index("--role")
         role = args[k + 1] if k + 1 < len(args) else None
@@ -87,11 +177,12 @@ def main(args):
     ids = [a for a in args if not a.startswith("-")]
     flags = [a for a in args if a.startswith("-")]
     if not ids:
-        sys.exit("usage: koujou spawned <id>... [--role builder|reviewer|epic-review|validator|tester|scout|security] [bd flags]")
+        sys.exit("usage: koujou spawned <id>... [--role builder|reviewer|epic-review|validator|tester|scout|security] [--for \"<brief>\"] [bd flags]")
     runs = []
+    if brief and not role:
+        sys.exit("--for needs --role: the brief belongs to the live agent")
     for i in ids:
-        out = subprocess.run(["bd", "show", i, "--json", "--readonly"], capture_output=True, text=True)
-        shown = json.loads(out.stdout or "[]") if out.returncode == 0 else []
+        shown = [d for d in [show(i)] if d]
         if not shown:
             sys.exit(f"no issue {i}")
         try:
@@ -102,11 +193,19 @@ def main(args):
         if resumed and not role:
             sys.exit("--resumed needs --role: it marks a continued agent live again without counting a new run")
         if role:
-            meta = shown[0].get("metadata") or {}
-            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            live = [f"{r}@{t.strftime('%Y-%m-%dT%H:%M:%SZ')}" for r, t in live_agents(meta)] + [f"{role}@{now}"]
-            sets += ["--set-metadata", "agent_live=" + ",".join(live)]
-        done = subprocess.run(["bd", "update", i, *sets, *flags], capture_output=True, text=True)
+            meta = dict(shown[0].get("metadata") or {})
+            now = datetime.now(timezone.utc).strftime(FMT)
+            key = f"{role}@{now}"
+            live = [k for k in (f"{r}@{t.strftime(FMT)}" for r, t in live_agents(meta)) if k != key] + [key]
+            if not brief and resumed:  # a continued agent keeps the brief it was last given
+                said = [e.get("brief") for e in agent_log(meta) if e.get("role") == role and e.get("brief")]
+                said += [v for k, v in briefs(meta).items() if k.startswith(role + "@") and v]
+                brief = said[-1] if said else None
+            meta["agent_brief"] = json.dumps({**briefs(meta), **({key: brief} if brief else {})})
+            if resumed:
+                meta["agent_resumed"] = json.dumps(_json(meta.get("agent_resumed"), []) + [key])
+            sets += rewrite(meta, live, [])
+        done = bd("update", i, *sets, *flags)
         if done.returncode != 0:
             sys.exit(done.stderr.strip() or "bd update failed")
         print(f"{i}: {n - 1 if resumed else n} agent run{'s' if (n - 1 if resumed else n) != 1 else ''}"
