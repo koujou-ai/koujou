@@ -50,6 +50,7 @@ Start from `~/.claude/skills/factory/reference/profile-template.md` and fill eve
 - Record gaps honestly under "Known gaps in the gate"; the validator leans on that list.
 - Fill the Test map from what you inferred, one row per module, and try each cross-check once so the row is a command that ran, not a guess. A module you cannot work out how to exercise, or whose state you cannot read, still gets its row, marked "interface only" or "unknown", and a line under Open questions. Do not ask about a row you could infer.
 - Set `max_parallel_builders` to 1 if a worktree cannot be made to pass the gate independently.
+- Fill the CI build environment row from the deploy pipeline itself (the workflow file, the build step's env and permissions), not from how the project builds locally: the validator builds that way.
 - If a local run reaches production data, say so in the Deploy policy's validation target, list every path that writes under Validation's "Never use", mark those modules "interface only" in the Test map, and put the choice of a safe place to test writes (a local emulator, a test table set) under Open questions with your recommendation. The factory validates such a project read-only until the user answers.
 
 ## 4. Beads

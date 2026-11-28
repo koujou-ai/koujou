@@ -172,11 +172,17 @@ When a worker reports something only the user can provide, follow `blockers.md`:
 
 Interrupt the user at once only when the need is on the critical path. A need that will block the merge is raised at the next wave boundary, while building continues, never saved for the report. Otherwise collect needs and raise them together at the next natural stop: when the waves run dry, before deploy, or in the report. Where the factory can produce the thing and the user only has to approve it, bring the draft, already on the branch, instead of the question (`blockers.md`, "Bring a draft, not a question"). When the user provides something, verify it with the cheapest real call, `bd gate resolve <gate>`, close the prerequisite bead, and the blocked work returns to `bd ready`. Whatever is still gated when the epic is otherwise finished moves out as `factory:deferred` and is listed in the report under "Waiting on you".
 
+### Lessons as they happen
+
+When something in the run says the factory itself should change (a step you had to improvise, a rule that misled a worker, an agent that caught nothing, a check that would have saved a round), file it at once in the factory's own tracker, not in the project's and not in a scratch note: `bd create "<what to change>" -t task -l factory:lesson -d "<what happened, with bead ids, and the idea>"`, run from the factory repo (`readlink ~/.claude/skills/factory`, two levels up). The retro starts from these. On 2026-11-28 a run's notes lived in a scratch file; the owner had to ask whether the factory work was saved, and another session re-filed them by hand.
+
 ## 2. Start the validation target
 
 The default target is **local**: build the product from the epic branch as the profile describes and start it, in production mode where the project has one, with its local services. Local validation needs no cloud account, costs nothing and can be as destructive as the validator likes, which is why it is the default even when the project has deployed environments.
 
 If the profile names a deployed test environment as an additional target, it is exercised after the merge, by `factory-ship`. Nothing is pushed, merged or deployed in this skill.
+
+Some work can only be proven where it runs: a scheduled job on the server, a change to the deploy pipeline itself. When the plan marked every success criterion `post-deploy` (see `factory-plan`), there is no validator: the local evidence is the gate, the acceptance commands and whatever harness exercises the deploy-side code (a container that runs the server's hook), and the validation is the plan's live check, run by `factory-ship` after the deploy with `koujou ship --verify '<check>'`. Say so in the report. Orbitary pass 2 (a timer refreshing production data) had nothing a local validator could check; its live check confirmed the first refresh 26 minutes after the deploy.
 
 ## 3. Validate
 

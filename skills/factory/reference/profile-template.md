@@ -18,6 +18,7 @@ Run from `<dir>` unless noted. "Gate" is the full set that must pass before any 
 | Gate | `<lint && typecheck && test && build>` |
 | Run locally | `<...>` → `<url>` |
 | Worktree setup | `<what a fresh worktree needs before the gate can run: install, env files to copy, and what must differ per worktree so parallel runs do not collide: port, database name or table prefix>` |
+| CI build environment | `<where the deployed build is made and what it can reach at build time: e.g. "GitHub runner, no cloud credentials, no database; env: NODE_ENV=production, X=…">` |
 | Deploy | `<... or "merge PR to main">` |
 | Watch a deploy | `<how to see that the deploy a merge triggered has finished and whether it succeeded>` |
 | Post-deploy smoke | `<...>` |

@@ -44,6 +44,10 @@ A spike settles an unknown by exercising **the exact path production will take**
 
 When the work will be adopted by an existing system (a library, a platform, a migration), the plan includes a **rehearsal on that system's real shape** — a copy of its stacks, data or config — next to any greenfield test consumer. shukka's greenfield consumer passed; the real one then hit four defects in production (roles without the boundary, a stored bootstrap parameter, a hosted zone inside a stack, a launch-template name shared across projects), each a release and a redeploy.
 
+### When the proof is only in production
+
+A criterion that only the deployed system can show (a timer that fires on the server, a pipeline step, data that arrives from outside) is marked `post-deploy` in the epic's success criteria and comes with its live check, as a command: `curl … | <assertion>`, a read-only query, a script, and how long after the deploy it may take. `factory-ship` runs it until it passes or the time is up. Everything that can be exercised before the merge still gets its tests (a harness for the server's hook, the job run against a local emulator). When every criterion is `post-deploy`, `factory-run` spawns no validator.
+
 ### Prerequisites
 
 For every row in the requirements' `## Prerequisites` table that is not `provided`, follow `~/.claude/skills/factory/reference/blockers.md`: a `factory:needs-user` bead with a human gate for `pending` items, with only a thin real-integration task depending on it and the bulk of the work planned against a fake; `next pass` items get their thin tasks created as `factory:deferred` outside the epic, and the epic's success criteria must be satisfiable without them. Check the result with `bd ready`: if most of the epic sits behind a gate, the plan needs a better seam, or the user needs to hear that now.
