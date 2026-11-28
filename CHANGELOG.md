@@ -2,6 +2,10 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-28 — koujou tidy (kj-xfm.23)
+
+- **bin/koujou-tidy.py (`koujou tidy`)**: a read-only report of beads that look stale, each with why and the `bd` command that would fix it: open but named in a commit on the base branch, an epic whose children are all closed, in progress with no lease and no live agent, an awaiting-merge set whose pull request merged, covered by a closed task. One read of the tracker and one of git. Because on Orbitary orb-tq1 shipped and stayed open, orb-dn8 merged and stayed open two days, and the owner had to ask for a sweep that was then done by hand. Expected effect: a sweep is one command, and nothing shipped stays open past the next `koujou tidy`.
+
 ## 2026-11-28 — Orbitary / pass 1 (orb-72k)
 
 Eight backlog bugs, three tasks, 6 agents of 10, about 50 minutes to validated and 1.5 h to live; by hand about 2.5–3 h. Earlier entries checked: one gate (confirmed: one approval, merged and deployed without asking); `accept --red` (confirmed: red on every task and fix); time boxes (confirmed: nothing over box); fold the last security task into the epic review (confirmed: orb-7vk, the epic review read it); small fixes go small (confirmed: orb-40g, orb-qcd, a few minutes each); the deploy check proves the change (confirmed: smoke verified the live commit per app).

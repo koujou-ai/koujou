@@ -8,6 +8,7 @@
 #   koujou ready <epic-id> | --label <label>   tasks that can start now (landed tasks awaiting merge count as done)
 #   koujou board start|stop|install|tui|add <path>   the live kanban (koujou-ui, a separate package)
 #   koujou status [<epic-id> | --label <label>]   one screen: runs, budget, live agents past their box, asks, strays
+#   koujou tidy [--repo <code repo>] [--base <branch>]   beads that look stale (shipped, done, abandoned), with the command that fixes each; changes nothing
 #   koujou spawned <id>... [--role <role>] [--resumed]   count an agent run (--role tracks it live; --resumed: live again, not counted)
 #   koujou reported <id> --role <role> | --all   that agent (or every agent on it) has reported; no longer live
 #   koujou budget <epic-id> | --label <label>   is the run inside its budget of agents and time? (spawned checks it too)
@@ -393,6 +394,7 @@ case "${1:-}" in
   spawned) shift; cmd_spawned "$@";;
   reported) shift; cmd_spawned --reported "$@";;
   status) shift; cmd_status "$@";;
+  tidy) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-tidy.py" "$@";;
   board) shift; cmd_board "$@";;
   converge) shift; cmd_converge "$@";;
   budget) shift; cmd_budget "$@";;
@@ -402,5 +404,5 @@ case "${1:-}" in
   update) cmd_update;;
   link) cmd_link;;
   uninstall) cmd_uninstall;;
-  *) sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//';;
+  *) sed -n '2,20p' "$self" | sed 's/^# \{0,1\}//';;
 esac
