@@ -15,7 +15,8 @@
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
 #   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
-#   koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]   a small change: gate, push, pull request, merge, delete the branch, deploy
+#   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
+#                      a Direct change, epic or pass: gate, push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
 #   koujou demo <dir> [<prefix>]   seed a throwaway beads project (epics, a blocked task, a live agent, an ask) for validation and screenshots
 #   koujou update      pull the latest factory and relink
 #   koujou link        (re)link skills, agents and this command into ~/.claude and ~/.local/bin
@@ -226,33 +227,67 @@ cmd_direct() { # a bead for Direct-lane work: it is on the board while it is don
   esac
 }
 
-cmd_ship() { # a small change on its own branch: push, pull request, merge, delete the branch, deploy. Policy from FACTORY.md
-  local title="" bead="" deploy=0 dry=0 gated=1
+ship_usage() { say "usage: koujou ship [--branch <b>] [--title <t>] [--body-file <path>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]"; }
+
+# Is the profile's deploy a CI run the merge starts on the base? Its Deploy or Watch a deploy row says so (gh run,
+# a workflow file, GitHub Actions). Prints the workflow file if the row names one, so the watch picks the right run.
+ship_ci_deploy() { local rows; rows="$(grep -E '^\| (Deploy|Watch a deploy) \|' "$1" || true)"
+  printf '%s' "$rows" | grep -qiE 'gh run|\.github/workflows|github actions' || return 1
+  printf '%s' "$rows" | grep -oE '[A-Za-z0-9_.-]+\.ya?ml' | head -1 || true; }
+
+ship_verify() { # re-run every check until all pass in one attempt, or the time is up
+  local mins="$1"; shift; local every="${KOUJOU_VERIFY_EVERY:-30}" secs n=0 c failed
+  secs="$(awk -v m="$mins" 'BEGIN { printf "%d", m * 60 }')"; local until=$(( $(date +%s) + secs ))
+  while :; do
+    n=$((n + 1)); failed=""
+    for c in "$@"; do bash -c "$c" >/dev/null 2>&1 || { failed="$c"; break; }; done
+    if [[ -z "$failed" ]]; then say "verify: passed on attempt $n"; return 0; fi
+    say "verify: attempt $n failed: $failed"
+    if (( $(date +%s) + every > until )); then say "verify: never passed within $mins min (last failure: $failed): the change is not proven live"; return 1; fi
+    sleep "$every"
+  done
+}
+
+cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request, checks, merge, delete the branch, deploy, verify. Policy from FACTORY.md
+  local title="" bead="" deploy=0 dry=0 gated=1 branch="" body_file="" verify_for=30 verify=()
   while [[ $# -gt 0 ]]; do case "$1" in
     --title) title="$2"; shift 2;; --bead) bead="$2"; shift 2;; --deploy) deploy=1; shift;; --dry-run) dry=1; shift;; --no-gate) gated=0; shift;;
-    *) say "usage: koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]"; exit 2;; esac; done
+    --branch) branch="$2"; shift 2;; --body-file) body_file="$2"; shift 2;; --verify) verify+=("$2"); shift 2;; --verify-for) verify_for="$2"; shift 2;;
+    *) ship_usage; exit 2;; esac; done
   git rev-parse --git-dir >/dev/null 2>&1 || { say "not a git repository"; exit 1; }
-  local main profile base method merges cmd gate branch sha
+  [[ -z "$body_file" || -f "$body_file" ]] || { say "no such body file: $body_file"; exit 1; }
+  [[ "$verify_for" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "--verify-for takes minutes: $verify_for"; exit 2; }
+  local main profile base method merges cmd gate sha current tree ci="" workflow=""
   main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   profile="$(profile_path)" || { say "no FACTORY.md: the base branch, gate, merge method and deploy command come from it (/factory-setup)"; exit 1; }
   base="$(profile_base "$profile")"
   merges="$(grep -m1 '^- Merge:' "$profile" || true)"
   method="$(printf '%s' "$merges" | sed -n 's/.*method: \([a-z]*\).*/\1/p')"; method="${method:-squash}"
   cmd="$(profile_cell Deploy "$profile")"; [[ "$cmd" == *" "* ]] || cmd=""
+  if workflow="$(ship_ci_deploy "$profile")"; then ci=1; cmd=""; fi
   gate="$(profile_cell Gate "$profile")"
-  branch="$(git branch --show-current)"
+  current="$(git branch --show-current)"; branch="${branch:-$current}"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
-  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes: commit them first"; exit 1; }
-  title="${title:-$(git log -1 --format=%s)}"
+  git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
+  # The checkout that holds the branch (this one, or an epic worktree): the gate runs there and it must be clean.
+  tree="$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == "branch " b { print w; exit }')"
+  if [[ -n "$tree" ]]; then
+    [[ -z "$(git -C "$tree" status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes in $tree: commit them first"; exit 1; }
+  elif [[ $gated == 1 && -n "$gate" ]]; then
+    say "$branch is not checked out anywhere, so the gate cannot run on it: ship from its worktree, or pass --no-gate if its gate already passed"; exit 1
+  fi
+  title="${title:-$(git log -1 --format=%s "$branch")}"
   local by_user=0; [[ "$merges" == *"Merge: user"* ]] && by_user=1
   if [[ $dry == 1 ]]; then
     [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
     say "would: push $branch"
-    say "would: open a pull request into $base: $title"
+    say "would: open a pull request into $base: $title${body_file:+ (body: $body_file)}"
     if [[ $by_user == 1 ]]; then say "would: stop there (the profile says the user merges)"; return 0; fi
-    say "would: merge it (--$method) at the pushed commit and delete the remote branch"
+    say "would: wait for its checks, merge it (--$method) at the commit they passed on, and delete the remote branch"
     [[ -n "$bead" ]] && say "would: close $bead with the pull request"
+    if [[ -n "$ci" ]]; then say "would: watch the deploy run the merge starts on $base${workflow:+ ($workflow)}"; fi
     if [[ -n "$cmd" ]]; then say "would: $([[ $deploy == 1 ]] && echo "deploy in $main" || echo "print the deploy command"): $cmd"; fi
+    [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
     return 0
   fi
   command -v gh >/dev/null 2>&1 || { say "gh (GitHub CLI) is not installed"; exit 1; }
@@ -260,25 +295,47 @@ cmd_ship() { # a small change on its own branch: push, pull request, merge, dele
   # committed) stops the ship too, because what would be merged is not what the gate just made.
   if [[ $gated == 1 && -n "$gate" ]]; then
     say "gate: $gate"
-    (cd "$(git rev-parse --show-toplevel)" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
-    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
+    (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
+    [[ -z "$(git -C "$tree" status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
   fi
   git push -q -u origin "$branch"
-  sha="$(git rev-parse HEAD)"
-  local url; url="$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$(git log --format='- %s%n%n%b' "origin/$base..HEAD")" | tail -1)"
+  sha="$(git rev-parse "refs/heads/$branch")"
+  local url body; if [[ -n "$body_file" ]]; then body=(--body-file "$body_file"); else body=(--body "$(git log --format='- %s%n%n%b' "origin/$base..$sha")"); fi
+  url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"
   say "pull request: $url"
   if [[ $by_user == 1 ]]; then say "the profile says the user merges: stopping here"; return 0; fi
-  # Checks, where the repository has any: a red one stops the ship.
-  if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch || { say "checks failed: not merged"; exit 1; }; fi
-  gh pr merge "$url" "--$method" --match-head-commit "$sha" >/dev/null
+  # Checks, where the repository has any: a red one stops the ship. Just after the pull request opens its checks may
+  # not be registered yet, so a branch that has workflows waits for them to appear before taking "none" for an answer.
+  local poll="${KOUJOU_SHIP_POLL:-5}" waited=0 limit="${KOUJOU_SHIP_CHECKS_WAIT:-90}"
+  if git cat-file -e "$sha:.github/workflows" 2>/dev/null; then
+    until gh pr checks "$url" 2>/dev/null | grep -q . || (( waited >= limit )); do sleep "$poll"; waited=$((waited + poll)); done
+  fi
+  if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch >/dev/null || { say "checks failed: not merged ($url)"; exit 1; }; say "checks passed at ${sha:0:12}"; fi
+  # Only the commit the checks passed on is merged: if the branch moved since, the merge is refused.
+  gh pr merge "$url" "--$method" --match-head-commit "$sha" >/dev/null || { say "the merge was refused (the branch moved after its checks, a conflict, or a required review): not merged ($url)"; exit 1; }
   git push -q origin --delete "$branch" 2>/dev/null || true   # not --delete-branch: it errors from a worktree
   say "merged (--$method)"
   # Shipped from the main checkout itself: go back to the base, so the deploy runs on what was merged.
-  if [[ "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && { git pull -q --ff-only 2>/dev/null || say "could not fast-forward $base: pull it yourself"; } && git branch -q -D "$branch"; fi
+  if [[ "$branch" == "$current" && "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && { git pull -q --ff-only 2>/dev/null || say "could not fast-forward $base: pull it yourself"; } && git branch -q -D "$branch"; fi
   [[ -n "$bead" ]] && cmd_direct done "$bead" --pr "$url" --note "$title"
+  if [[ -n "$ci" ]]; then
+    # The deploy is a CI run on the base: find the runs for the merge commit and watch them to the end.
+    local merged runs="" r; merged="$(gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid)"
+    [[ -n "$merged" ]] || { say "could not read the merge commit of $url: watch the deploy yourself"; exit 1; }
+    waited=0; limit="${KOUJOU_SHIP_RUN_WAIT:-120}"
+    while :; do
+      runs="$(gh run list --branch "$base" --commit "$merged" ${workflow:+--workflow "$workflow"} --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
+      [[ -n "$runs" ]] && break
+      (( waited >= limit )) && { say "no deploy run started for ${merged:0:12} on $base within ${limit}s: check it yourself"; exit 1; }
+      sleep "$poll"; waited=$((waited + poll))
+    done
+    for r in $runs; do gh run watch "$r" --exit-status >/dev/null || { say "the deploy run $r failed for ${merged:0:12}: see gh run view $r --log-failed, and the profile's rollback"; exit 1; }; done
+    say "deployed: run $(echo $runs | tr ' ' ',') passed for ${merged:0:12}"
+  fi
   if [[ -n "$cmd" ]]; then
     if [[ $deploy == 1 ]]; then say "deploy in $main: $cmd"; (cd "$main" && bash -c "$cmd"); else say "deploy (in $main): $cmd"; fi
   fi
+  if [[ ${#verify[@]} -gt 0 ]]; then (cd "$main" && ship_verify "$verify_for" "${verify[@]}") || exit 1; fi
 }
 
 cmd_demo() { # a throwaway beads project that looks like real work, for validation, screenshots and tests

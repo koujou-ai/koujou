@@ -298,4 +298,41 @@ nid=$("$K" direct start "Work that starts on the base" 2>/dev/null)
 check "direct start on the base branch makes a branch for the work" test "$(git branch --show-current)" = "direct/$nid"
 git checkout -q trunk
 
+# An epic branch held by its own worktree, a deploy that is a CI run on the base, and a live check after it.
+echo "  koujou ship (epic branch)"
+E="$WORK/epic"; mkdir "$E" && cd "$E" && git init -q -b main
+printf '# Factory profile\n\n| Purpose | Command |\n|---|---|\n| Gate | `test -f epic.txt && touch gate-ran` |\n| Deploy | merge to `main`: `.github/workflows/deploy.yml` deploys it |\n| Watch a deploy | `gh run watch <id> --exit-status` |\n\n## Git policy\n- Base branch: `main`\n- Merge: factory, as soon as the pull request is mergeable; method: merge.\n' > FACTORY.md
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "profile"; echo gate-ran >> .git/info/exclude
+git init -q --bare "$WORK/epic-origin.git" && git remote add origin "$WORK/epic-origin.git" && git push -q -u origin main
+git worktree add -q -b factory/ep-1 "$WORK/epic-wt" && cd "$WORK/epic-wt"
+mkdir -p .github/workflows && echo "on: push" > .github/workflows/deploy.yml && echo e > epic.txt && git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "Epic work"
+ehead=$(git rev-parse HEAD); cd "$E"; printf 'What changed for users.\n' > "$WORK/pr.md"
+mkdir -p "$WORK/ghepic"; cat > "$WORK/ghepic/gh" <<GH
+#!/bin/bash
+L="$WORK/ghe.log"; echo "\$*" >> "\$L"
+case "\$1 \$2" in
+  "pr create") echo "https://example.test/pr/11";;
+  "pr checks") echo "ci	pass"; [[ "\$*" == *--watch* && -n "\$GH_CHECKS_FAIL" ]] && exit 1; exit 0;;
+  "pr view") echo "feedc0de";;
+  "run list") n=\$(grep -c "^run list" "\$L"); [[ \$n -ge 2 ]] && echo 42; exit 0;;
+  "run watch") exit 0;;
+esac
+GH
+chmod +x "$WORK/ghepic/gh"
+check "ship --branch refuses a branch checked out nowhere unless its gate already passed (--no-gate)" bash -c 'git branch -q loose && ! "$0" ship --branch loose --dry-run >/dev/null 2>&1 && "$0" ship --branch loose --dry-run --no-gate | grep -q "push loose"' "$K"
+vc="$WORK/verify-count"
+GH_CHECKS_FAIL=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-red.out" 2>&1; red=$?
+check "kj-xfm.19: ship does not merge when the pull request's checks fail" bash -c 'test "$1" != 0 && grep -q "checks failed: not merged" "$0/ship-red.out" && ! grep -q "^pr merge" "$0/ghe.log"' "$WORK" "$red"
+: > "$WORK/ghe.log"
+KOUJOU_SHIP_POLL=0 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --title "Epic outcome" --body-file "$WORK/pr.md" \
+  --verify "echo verify >> $WORK/ghe.log; echo . >> $vc; test \$(wc -l < $vc) -ge 3" --verify-for 0.2 > "$WORK/ship-epic.out" 2>&1; rc=$?
+check "kj-xfm.19: ship --branch factory/<id> runs the gate in the epic worktree and opens the pull request with the body file" bash -c 'test "$1" = 0 && test -e "$0/epic-wt/gate-ran" && grep -q "^pr create --base main --head factory/ep-1 --title Epic outcome --body-file $0/pr.md" "$0/ghe.log"' "$WORK" "$rc"
+check "kj-xfm.19: ship waits for the checks, then merges at the head commit they passed on and deletes the remote branch" bash -c 'grep -q "^pr checks https://example.test/pr/11 --watch" "$0/ghe.log" && grep -q "^pr merge https://example.test/pr/11 --merge --match-head-commit $1" "$0/ghe.log" && test "$(grep -n "^pr checks.*--watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^pr merge" "$0/ghe.log" | cut -d: -f1)" && ! git ls-remote --heads origin | grep -q factory/ep-1' "$WORK" "$ehead"
+check "kj-xfm.19: ship watches the deploy run for the merge commit on the base, waiting for it to start" bash -c 'grep -q "^run list --branch main --commit feedc0de --workflow deploy.yml" "$0/ghe.log" && test "$(grep -c "^run list" "$0/ghe.log")" = 2 && grep -q "^run watch 42 --exit-status" "$0/ghe.log" && grep -q "deployed: run 42 passed" "$0/ship-epic.out"' "$WORK"
+check "kj-xfm.19: --verify runs after the deploy and passes on the third try" bash -c 'test "$(grep -n "^run watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^verify" "$0/ghe.log" | head -1 | cut -d: -f1)" && test "$(grep -c "^verify" "$0/ghe.log")" = 3 && grep -q "attempt 2 failed" "$0/ship-epic.out" && grep -q "passed on attempt 3" "$0/ship-epic.out"' "$WORK"
+check "kj-xfm.19: ship from the main checkout with --branch leaves it on its own branch and closes no bead" bash -c 'test "$(git branch --show-current)" = main && ! grep -q "closed" "$0/ship-epic.out"' "$WORK"
+t0=$SECONDS
+KOUJOU_SHIP_POLL=0 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" --verify false --verify-for 0.05 > "$WORK/ship-never.out" 2>&1; rc=$?
+check "kj-xfm.19: a --verify that never passes fails the ship within its limit, saying so" bash -c 'test "$1" != 0 && test "$2" -le 15 && grep -q "never passed within 0.05 min" "$0/ship-never.out" && grep -q "attempt 2 failed: false" "$0/ship-never.out"' "$WORK" "$rc" "$((SECONDS - t0))"
+
 finish
