@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — the README says how to run the factory without a chat (kj-07q)
+
+- **Changed:** `README.md` has a section, "Running without a chat", after "How a run goes": start the loop on an epic or the queue, the owner's three jobs (`koujou approve`, `supply`, `release`), where they are told (notifications and their log, the board, `koujou loop status` and `log`), how to stop it, and a link to `docs/design/loop.md`. The "Ships by pull request" bullet, the `/factory-ship` row and step 5 of "How a run goes" now say the factory merges the pull request once it is mergeable. Checks in `tests/cli/test_koujou.sh` hold both.
+- **Why:** the loop's commands were only rows in the command table, so a new user could not tell how they work with the factory now; and three sentences still said the factory merges on the owner's approval, which the profile and the "One human gate, then shipped" bullet contradict.
+- **Expected effect:** a new user starts the loop and answers it from the README alone, and nobody waits to approve a pull request the factory merges by itself.
+
 ## 2026-11-29 — koujou runs on its own factory
 
 - **Changed:** koujou has a `FACTORY.md` profile and the headless allow-list `koujou init` writes, so `koujou loop` can deliver changes to koujou itself (gate `tests/run.sh`, pull request, merge as soon as CI passes).
