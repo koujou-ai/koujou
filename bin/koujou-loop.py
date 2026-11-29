@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log [-n N]
+"""koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log [-n N] | resume <epic> | ask [<epic>] | running
 
 The driver (docs/design/loop.md): re-runs `claude -p "/factory-run <epic> --headless"` with a fresh context, one pass at
-a time, until the epic is done, parked or the loop is stopped, with all state on disk. Each cycle takes the project lock,
+a time, until the epic is done or the loop is stopped, with all state on disk. A parked epic does not end the loop: it
+waits, re-asking `koujou next` (no pass) every KOUJOU_LOOP_POLL_SECONDS (60), and goes on once the park is answered
+(approve, supply, release, or `koujou loop resume` for a STOP); after --idle-hours (KOUJOU_LOOP_IDLE_HOURS, 24) with
+nothing answered it notifies and exits. On a park it asks the owner: a macOS dialog (`koujou loop ask`, detached) whose
+buttons run the answer, or, without osascript or with KOUJOU_NOTIFY=log, a notification naming the command. Each cycle takes the project lock,
 honours the STOP file, ends the agents a gone pass left live (outcome `lost`), asks `koujou next` what the epic needs,
 runs one pass under a wall-clock timer that kills its process group, and acts on the marker the pass ends with
 (skills/factory-run/marker.schema.json). A failed pass is classified first: a usage cap, overload or rate limit sleeps
@@ -13,7 +17,8 @@ skills, workers and CLI instead of the installed ones in ~/.claude (a test of a 
 Test hooks (env): KOUJOU_CLAUDE (the claude command), KOUJOU_NEXT (the `koujou next` command), KOUJOU_LOOP_PASS_SECONDS
 (the pass timer), KOUJOU_LOOP_RATE_SLEEP, KOUJOU_LOOP_RETRY_SLEEP, KOUJOU_LOOP_PAUSE_SECONDS (sleeps), KOUJOU_LOOP_FAKE_GAP
 (seconds the wall clock runs ahead of the monotonic one during a pass, as if the machine slept), KOUJOU_LOOP_SLEEP_GAP,
-KOUJOU_LOOP_DAILY_PASSES, KOUJOU_LOOP_DAILY_AGENTS (the daily caps), KOUJOU_LOOP_NO_AWAKE."""
+KOUJOU_LOOP_DAILY_PASSES, KOUJOU_LOOP_DAILY_AGENTS (the daily caps), KOUJOU_LOOP_NO_AWAKE, KOUJOU_ASK_SECONDS (how long
+a dialog stays up before it counts as Later)."""
 import hashlib
 import importlib.util
 import json
@@ -106,10 +111,11 @@ def say(*a):
 
 
 class Loop:
-    def __init__(self, d, epic=None, queue=False, max_passes=0, pass_seconds=7200, factory=None):
+    def __init__(self, d, epic=None, queue=False, max_passes=0, pass_seconds=7200, factory=None, idle_hours=24.0):
         self.d, self.epic, self.queue, self.max_passes, self.pass_seconds = d, epic, queue, max_passes, pass_seconds
-        self.factory = factory
+        self.factory, self.idle_hours = factory, idle_hours
         self.passes, self.failures, self.proc, self.awake = 0, {}, None, False
+        self.idle_since, self.idle_said, self.can_wait, self.want_awake = None, None, False, False
 
     # --- lock, STOP, state -------------------------------------------------------------------------------------------
     def lock(self):
@@ -153,7 +159,14 @@ class Loop:
         # marker, arg, at: the shape koujou next reads to say an epic is parked (kj-po8.1)
         p[epic] = {"marker": kind, "arg": arg, "at": stamp(), "why": why, "kind": kind, "since": stamp()}
         write_json(self.d / "parked.json", p)
-        self.notify(f"koujou loop: {epic} parked", why)
+        answers = [" ".join(["koujou", *a["cmd"]]) for a in asks_for(epic, self)] or [f"koujou loop resume {epic}"]
+        msg = f"{why}. Answer: {'; '.join(answers)}"
+        if dialogs() and kind != "STOP":
+            self.notify(f"koujou loop: {epic} parked", msg, desktop=False)  # the dialog is the desktop's word
+            subprocess.Popen([sys.executable, __file__, "ask", epic], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, cwd=str(project()))
+        else:
+            self.notify(f"koujou loop: {epic} parked", msg)
 
     def unpark(self, epic):
         p = self.parked()
@@ -164,18 +177,18 @@ class Loop:
         with open(self.d / "log", "a") as f:
             f.write(json.dumps({"time": stamp(), **kv}) + "\n")
 
-    def notify(self, title, msg):
+    def notify(self, title, msg, desktop=True):
         say(f"notify: {title}: {msg}")
         if has_command("notify"):
-            koujou("notify", title, msg)
+            koujou("notify", title, msg, env=None if desktop else {**os.environ, "KOUJOU_NOTIFY": "log"})
             return
         root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
         with open(root / "notifications.log", "a") as f:
             f.write(json.dumps({"time": stamp(), "title": title, "message": msg}) + "\n")
 
-    def sleep(self, secs, why):
+    def sleep(self, secs, why, quiet=False):
         """Sleep without the model, waking for STOP every second."""
-        if secs > 0:
+        if secs > 0 and not quiet:
             say(f"sleeping {int(secs)}s: {why}")
             self.state(status=f"sleeping until {stamp(now() + timedelta(seconds=secs))}: {why}")
         end = time.monotonic() + secs
@@ -271,13 +284,16 @@ class Loop:
                     continue  # parked by STOP or by failing twice: the owner restarts it with --epic
                 self.unpark(eid)  # an approval or a blocker parked it, and koujou next says it can go on
                 return eid, e
-            return None, "nothing approved is left to run"
+            self.can_wait = any(v.get("kind") in PARKING for v in self.parked().values())
+            return None, "nothing approved is left to run" + (" (waiting on a parked epic)" if self.can_wait else "")
         n = self.ask_next(self.epic)
+        self.can_wait = False
         if n and n.get("step") == "done":
             return None, f"{self.epic} is done"
         p = parked.get(self.epic)
         if p and (p.get("kind") not in ("AWAITING-APPROVAL", "BLOCKED") or not n
                   or n.get("step") in ("awaiting-approval", "blocked", "parked")):
+            self.can_wait = p.get("kind") in PARKING  # a STOP waits for koujou loop resume; two failed passes do not wait
             return None, f"{self.epic} is parked: {p.get('why')}"
         self.unpark(self.epic)
         return self.epic, n or {"epic": self.epic, "step": "unknown (no koujou next)"}
@@ -440,8 +456,8 @@ class Loop:
         signal.signal(signal.SIGTERM, self.on_term)
         try:
             self.state(status="starting", started=stamp(), epic=self.epic, step=None, passes=0)
-            if not os.environ.get("KOUJOU_LOOP_NO_AWAKE"):
-                self.awake = "keeping this machine awake" in koujou("awake", "start").stdout
+            self.want_awake = not os.environ.get("KOUJOU_LOOP_NO_AWAKE")
+            self.keep_awake(True)
             if has_command("allowlist"):
                 chk = koujou("allowlist", "check")
                 if chk.returncode != 0:
@@ -456,6 +472,34 @@ class Loop:
                 koujou("awake", "stop")
             self.state(status="stopped")
             self.unlock()
+
+    def keep_awake(self, on):
+        """Keep the machine awake while passes run; let it sleep while the loop only waits on the owner."""
+        if on and self.want_awake and not self.awake:
+            self.awake = "keeping this machine awake" in koujou("awake", "start").stdout
+        elif not on and self.awake:
+            koujou("awake", "stop")
+            self.awake = False
+
+    def wait_answer(self, why):
+        """Waiting on the owner: True after one quiet poll interval, False once --idle-hours have gone unanswered."""
+        if self.idle_since is None:
+            self.idle_since = time.time()  # wall clock: hours the machine slept count towards the ceiling
+            self.keep_awake(False)
+        if self.idle_said != why:
+            self.idle_said = why
+            say(f"waiting for you: {why}; re-checking every {int(env_f('KOUJOU_LOOP_POLL_SECONDS', 60))}s, "
+                f"for up to {self.idle_hours:g}h")
+        if time.time() - self.idle_since >= self.idle_hours * 3600:
+            start = f"koujou loop start --epic {self.epic}" if self.epic else "koujou loop start --queue"
+            self.notify("koujou loop: stopped waiting", f"nothing was answered in {self.idle_hours:g}h ({why}); "
+                        f"answer it (koujou loop ask), then: {start}")
+            self.log(epic=self.epic, marker=None, arg=why, duration_s=0, result="idle-exit", counted=False)
+            self.state(status=f"idle-exit: {why}", step=None)
+            return False
+        self.state(status=f"waiting for you: {why}", epic=self.epic, step=None)
+        self.sleep(env_f("KOUJOU_LOOP_POLL_SECONDS", 60), why, quiet=True)
+        return True
 
     def on_term(self, *_):
         self.kill_pass()
@@ -472,6 +516,18 @@ class Loop:
             if self.max_passes and self.passes >= self.max_passes:
                 say(f"--max-passes {self.max_passes} reached")
                 return 0
+            epic, nxt = self.pick()
+            if not epic:
+                if self.can_wait:
+                    if self.wait_answer(nxt):
+                        continue
+                    return 0
+                say(nxt)
+                self.state(status=f"idle: {nxt}", epic=None, step=None)
+                return 0
+            if self.idle_since is not None:
+                say(f"answered: going on with {epic}")
+            self.idle_since = self.idle_said = None
             cap = self.capped()
             if cap:
                 self.notify("koujou loop: paused", cap)
@@ -479,11 +535,7 @@ class Loop:
                 tomorrow = (now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
                 self.sleep(env_f("KOUJOU_LOOP_PAUSE_SECONDS", (tomorrow - now()).total_seconds()), cap)
                 continue
-            epic, nxt = self.pick()
-            if not epic:
-                say(nxt)
-                self.state(status=f"idle: {nxt}", epic=None, step=None)
-                return 0
+            self.keep_awake(True)
             step = nxt.get("step") if isinstance(nxt, dict) else None
             self.state(status="pass running", epic=epic, step=step, detail=(nxt or {}).get("detail"))
             say(f"pass {self.passes + 1} on {epic} (step: {step})")
@@ -531,7 +583,8 @@ class Loop:
             elif mk in PARKING:
                 self.log(**base, marker=mk, arg=arg, result="parked")
                 self.park(epic, f"{mk} {arg}".strip(), mk, arg)
-                if not self.queue:
+                # the loop waits for the answer: one poll interval before koujou next is asked again (kj-5ch)
+                if not self.queue and not self.wait_answer(f"{epic} is parked: {mk} {arg}".strip()):
                     return 0
             elif mk == "DONE":
                 self.log(**base, marker=mk, arg=arg, result="done")
@@ -585,6 +638,171 @@ def _parses(s):
         return False
 
 
+# --- asking the owner (kj-0x4) ---------------------------------------------------------------------------------------
+def dialogs():
+    """A dialog can be shown: macOS osascript on the PATH, and not KOUJOU_NOTIFY=log (tests, headless machines)."""
+    return os.environ.get("KOUJOU_NOTIFY") != "log" and shutil.which("osascript") is not None
+
+
+def bead(i):
+    if not shutil.which("bd"):
+        return {}
+    r = subprocess.run(["bd", "show", i, "--json", "--readonly"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    try:
+        v = json.loads(r.stdout or "null") if r.returncode == 0 else None
+    except ValueError:
+        v = None
+    v = v[0] if isinstance(v, list) and v else v
+    return v if isinstance(v, dict) else {}
+
+
+def plan_file(epic, d):
+    """The plan package koujou approve would mark: from the epic's spec_id, on its epic worktree first."""
+    spec = d.get("spec_id") or (d.get("metadata") or {}).get("spec_id")
+    if not spec:
+        return None
+    wt, cur = None, None
+    for line in subprocess.run(["git", "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout.splitlines():
+        cur = line[9:] if line.startswith("worktree ") else cur
+        if line == f"branch refs/heads/factory/{epic}":
+            wt = cur
+    beads = pathlib.Path(os.environ.get("BEADS_DIR") or project() / ".beads").parent
+    for base in [b for b in (wt, project(), beads) if b]:
+        f = pathlib.Path(base) / spec
+        if f.is_file():
+            return str(f.parent / "plan.md") if (f.parent / "plan.md").is_file() else str(f)
+    return None
+
+
+def children(epic):
+    if not shutil.which("bd"):
+        return []
+    r = subprocess.run(["bd", "list", "--parent", epic, "--all", "--limit", "0", "--json", "--readonly"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    try:
+        got = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+    except ValueError:
+        got = []
+    return [x for x in got if isinstance(x, dict)]
+
+
+def asks_for(epic, loop):
+    """What a parked epic waits on, as questions: {text, buttons, cmd, plan}. The last button answers; Later does nothing."""
+    n = loop.ask_next(epic)
+    n = n if isinstance(n, dict) else {}
+    p = loop.parked().get(epic) or {}
+    step, marker = n.get("step"), str(p.get("marker") or p.get("kind") or "").upper()
+    d = bead(epic)
+    head = f"{epic}: {d.get('title') or epic}"
+    if step == "awaiting-approval" or (marker == "AWAITING-APPROVAL" and step in (None, "parked")):
+        tasks = sum(x.get("issue_type") in ("task", "bug", "feature", "chore") for x in children(epic))
+        try:
+            budget = (koujou("budget", epic, timeout=30).stdout.strip().splitlines() or [""])[0]
+        except subprocess.TimeoutExpired:
+            budget = ""
+        plan = plan_file(epic, d)
+        text = (f"{head}\n\nThe plan waits for your approval: {tasks} task(s)" + (f"; {budget}" if budget else "")
+                + f".\nPlan: {plan or 'not found (see the epic in beads)'}")
+        return [{"text": text, "buttons": ["Later", *(["Open plan"] if plan else []), "Approve"],
+                 "cmd": ["approve", epic], "plan": plan}]
+    if step == "blocked" or (marker == "BLOCKED" and step in (None, "parked")):
+        out = []
+        # what blocks it: koujou next's blocked_by, the bead the marker named, and any open ask or hold under the epic
+        held = [x["id"] for x in children(epic) if x.get("status") != "closed"
+                and {"factory:needs-user", "factory:one-way"} & set(x.get("labels") or [])]
+        for b in dict.fromkeys([*held, *(n.get("blocked_by") or []), *([p.get("arg")] if marker == "BLOCKED" else [])]):
+            bd_ = bead(str(b)) if b else {}
+            labels, desc = bd_.get("labels") or [], " ".join(str(bd_.get("description") or "").split())[:600]
+            if bd_.get("status") == "closed":
+                continue
+            if "factory:needs-user" in labels:
+                out.append({"text": f"{head}\n\nNeeded from you ({b}): {bd_.get('title')}\n\n{desc}\n\nPut it where this "
+                                    "says (never in this dialog), then click Done.",
+                            "buttons": ["Later", "Done"], "cmd": ["supply", b], "plan": None})
+            elif "factory:one-way" in labels:
+                out.append({"text": f"{head}\n\nA one-way change is built and its merge waits for you ({b}): "
+                                    f"{bd_.get('title')}\n\n{desc}\n\nRelease lets it merge.",
+                            "buttons": ["Later", "Release"], "cmd": ["release", b], "plan": None})
+        return out
+    return []
+
+
+def show(a, title):
+    """The dialog; the button clicked, or "" when it gave up (counts as Later)."""
+    secs = int(env_f("KOUJOU_ASK_SECONDS", 1800))
+    script = ["on run argv", "set b to items 3 thru -1 of argv",
+              f"display dialog (item 1 of argv) with title (item 2 of argv) buttons b default button (count of b) giving up after {secs}",
+              "end run"]
+    cmd = ["osascript", *[x for line in script for x in ("-e", line)], a["text"], title, *a["buttons"]]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=secs + 60).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+    m = re.search(r"button returned:([^,\n]*)", out)
+    return m.group(1).strip() if m else ""
+
+
+def ask(args):
+    """koujou loop ask [<epic>]: ask about each parked epic (or the one named), and run the answer clicked."""
+    d = state_dir()
+    loop = Loop(d)
+    epics = [a for a in args if not a.startswith("-")] or list(loop.parked())
+    if not epics:
+        print("nothing is parked in this project")
+        return 0
+    title = f"koujou: {project().name}"
+    for epic in epics:
+        qs = asks_for(epic, loop)
+        if not qs:
+            why = (loop.parked().get(epic) or {}).get("why") or (loop.ask_next(epic) or {}).get("detail") or "nothing to answer"
+            print(f"{epic}: {why}; once it is dealt with: koujou loop resume {epic}")
+            continue
+        for q in qs:
+            line = " ".join(["koujou", *q["cmd"]])
+            if not dialogs():
+                print(q["text"] + f"\nAnswer: {line}\n")
+                continue
+            got, opened = show(q, title), False
+            while got == "Open plan" and not opened:
+                subprocess.run(["open", q["plan"]], stdin=subprocess.DEVNULL, capture_output=True)
+                opened = True
+                got = show({**q, "buttons": [b for b in q["buttons"] if b != "Open plan"]}, title)
+            if got != q["buttons"][-1]:
+                print(f"{epic}: later (answer with: {line}, or bring this back with: koujou loop ask {epic})")
+                continue
+            r = koujou(*q["cmd"], cwd=str(project()))
+            print((r.stdout + r.stderr).strip())
+            if r.returncode == 0 and not running_pid(d):  # nothing is waiting to pick it up: run the commands for the owner
+                r = koujou("loop", "start", "--epic", epic, cwd=str(project()))
+                print(r.stdout.strip())
+    return 0
+
+
+def running_pid(d):
+    pid = lock_pid(d)
+    return pid if pid and alive(pid) else ""
+
+
+def running(_):
+    pid = running_pid(state_dir())
+    print(pid or "no loop is running for this project")
+    return 0 if pid else 1
+
+
+def resume(args):
+    """koujou loop resume <epic>: lift the loop's park (a STOP, or two failed passes) once you have dealt with it."""
+    if len(args) != 1:
+        sys.exit("usage: koujou loop resume <epic>")
+    d = state_dir()
+    loop = Loop(d)
+    was = loop.parked().get(args[0])
+    loop.unpark(args[0])
+    print(f"{args[0]}: " + (f"no longer parked (was: {was.get('why')})" if was else "was not parked"))
+    pid = running_pid(d)
+    print(f"the loop (pid {pid}) picks it up within a minute" if pid else f"no loop is running: koujou loop start --epic {args[0]}")
+    return 0
+
+
 def opt(args, name, cast=str, default=None):
     if name in args:
         k = args.index(name)
@@ -601,14 +819,17 @@ def start(args):
     d = state_dir()
     epic, queue = opt(args, "--epic"), "--queue" in args
     if bool(epic) == queue:
-        sys.exit("usage: koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--factory <dir>] [--foreground]")
+        sys.exit("usage: koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground]")
     secs = env_f("KOUJOU_LOOP_PASS_SECONDS", opt(args, "--pass-hours", float, 2.0) * 3600)
     fac = opt(args, "--factory") or os.environ.get("KOUJOU_FACTORY")
     if fac:
         fac = str(pathlib.Path(fac).expanduser().resolve())
         if not (pathlib.Path(fac) / "skills" / "factory-run" / "SKILL.md").is_file():
             sys.exit(f"--factory {fac}: not a koujou checkout (no skills/factory-run/SKILL.md)")
-    loop = Loop(d, epic=epic, queue=queue, max_passes=opt(args, "--max-passes", int, 0), pass_seconds=secs, factory=fac)
+    idle = opt(args, "--idle-hours", float, None)
+    idle = env_f("KOUJOU_LOOP_IDLE_HOURS", 24) if idle is None else idle
+    loop = Loop(d, epic=epic, queue=queue, max_passes=opt(args, "--max-passes", int, 0), pass_seconds=secs, factory=fac,
+                idle_hours=idle)
     if "--foreground" in args:
         if epic:
             loop.unpark(epic)  # the owner named it: whatever parked it before, go on
@@ -686,7 +907,7 @@ def show_log(args):
 
 
 def main(args):
-    cmds = {"start": start, "status": status, "stop": stop, "log": show_log}
+    cmds = {"start": start, "status": status, "stop": stop, "log": show_log, "ask": ask, "resume": resume, "running": running}
     if not args or args[0] not in cmds:
         sys.exit(__doc__.splitlines()[0].replace("koujou loop ", "usage: koujou loop ", 1))
     return cmds[args[0]](args[1:])

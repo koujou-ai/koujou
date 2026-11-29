@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — the owner answers a park with a click; the loop waits for it (kj-0x4, kj-5ch)
+
+- **Changed:** `koujou loop` no longer exits when an epic parks. It waits, asking `koujou next` every minute (`KOUJOU_LOOP_POLL_SECONDS`; no pass), and goes on by itself once the park is answered: a plan approved, a needs-user input supplied, a one-way hold released, or a STOP lifted with the new `koujou loop resume <epic>`. A park left unanswered for `--idle-hours` (`KOUJOU_LOOP_IDLE_HOURS`, default 24) ends the loop with a notification; the STOP file and the lock hold while it waits, and keep-awake is released until the next pass. On a park the loop starts `koujou ask <epic>` detached: on macOS a dialog titled with the project (the epic, its tasks and budget, the plan's path; or the input needed and where it goes; or the held change) whose Approve, Done or Release button runs `koujou approve`, `supply` or `release` (and starts a loop if none is running), with Open plan and Later; it gives up after 30 minutes (`KOUJOU_ASK_SECONDS`), and has no text field. Without osascript, or with `KOUJOU_NOTIFY=log`, the notification names the command instead. `koujou ask` brings a dialog back after Later. `approve`, `supply` and `release` say whether a running loop picks the answer up or how to start one. The README, factory-plan, factory-run and the beads reference say the owner clicks (or says yes in a chat, where the session runs `koujou approve`); `docs/design/loop.md` now says what the driver does, idle work included (not built).
+- **Why:** when the loop parked an epic for plan approval, the owner had to type `koujou approve <epic>` and then `koujou loop start --epic <epic>`, because the loop had exited; the design said it waited (kj-5ch, found by kj-07q's epic review).
+- **Expected effect:** the next plan approval through the loop takes one click and no command, and the epic's next pass starts within a minute of it. Words: 36180 → 36224, inside the margin.
+
 ## 2026-11-29 — the CLI after the first loop run on koujou (kj-1vg.3, .6, .7, kj-fb7)
 
 The first `koujou loop` run on koujou itself (a README edit, kj-07q) took 79 minutes, 59 of them test runs or waits on them. Fixed in the CLI:

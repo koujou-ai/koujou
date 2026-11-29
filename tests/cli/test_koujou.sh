@@ -668,6 +668,7 @@ SH
 printf '#!/bin/bash\necho "$*" >> "%s/gh.args"\n' "$FC" > "$FC/bin/gh"; printf '#!/bin/bash\nexec sleep 300\n' > "$FC/bin/caffeinate"
 chmod +x "$FC/bin/"*
 export KOUJOU_STATE="$WORK/loopstate" KOUJOU_CLAUDE="$FC/bin/claude" KOUJOU_LOOP_RETRY_SLEEP=0 KOUJOU_LOOP_RATE_SLEEP=0 KOUJOU_LOOP_NO_AWAKE=1
+export KOUJOU_LOOP_IDLE_HOURS=0   # a parked epic is waited on (kj-5ch); here the wait ends at once, so each run ends at its park
 mark() { printf '{"type":"result","subtype":"success","is_error":false,"result":"pass over","structured_output":{"marker":"%s","arg":"%s"%s}}' "$1" "$2" "${3:+,\"wait\":$3}"; }
 textmark() { printf '{"type":"result","is_error":false,"result":"done. {\\"marker\\": \\"%s\\", \\"arg\\": \\"%s\\"}"}' "$1" "$2"; }  # in a function: bash 3.2 brace-expands it inside "$(...)"
 script() { # script <marker json or ''>...: one result per call, from a clean slate
@@ -781,7 +782,68 @@ check "kj-po8.2: --queue parks an epic awaiting approval, takes the next queued 
 script "$(mark DONE "$lep")"; runloop; rm -f "$FC/count"
 (sleep 2; touch "$(loopd)/STOP") & KOUJOU_LOOP_DAILY_PASSES=1 KOUJOU_LOOP_PAUSE_SECONDS=1 runloop; wait
 check "kj-po8.2: the daily cap pauses the loop with a notification, running no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && grep -q "daily cap reached" "$1/notifications.log"' "$FC" "$KOUJOU_STATE"
-unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE
+unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_IDLE_HOURS
+
+echo "  the loop waits on a park, and the owner answers with a click (kj-5ch, kj-0x4)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; cd "$LP"
+export KOUJOU_STATE="$WORK/askstate" KOUJOU_CLAUDE="$FC/bin/claude" KOUJOU_LOOP_RETRY_SLEEP=0 KOUJOU_LOOP_RATE_SLEEP=0 KOUJOU_LOOP_NO_AWAKE=1 KOUJOU_LOOP_POLL_SECONDS=1
+OSA="$WORK/osa"; mkdir -p "$OSA"   # a fake osascript: records each call's arguments, answers the n-th call with line n of replies
+cat > "$OSA/osascript" <<'SH'
+#!/bin/bash
+F="$(dirname "$0")"; n=$(( $(cat "$F/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$F/n"
+{ echo "--- call $n"; printf '%s\n' "$@"; } >> "$F/calls"
+echo "button returned:$(sed -n "${n}p" "$F/replies" 2>/dev/null), gave up:false"
+SH
+printf '#!/bin/bash\necho "$*" >> "%s/opened"\n' "$OSA" > "$OSA/open"; chmod +x "$OSA/osascript" "$OSA/open"
+osa() { rm -f "$OSA/n" "$OSA/calls" "$OSA/opened"; printf '%s\n' "$@" > "$OSA/replies"; }
+bgloop() { rm -f "$WORK/bg.rc"; (PATH="$OSA:$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$1" --foreground > "$WORK/bg.out" 2>&1; echo $? > "$WORK/bg.rc") & }
+until_() { local i; for i in $(seq 300); do eval "$1" && return 0; sleep 0.2; done; return 1; }
+newepic() { local e; e=$(bd create "$1" -t epic --silent); bd update "$e" -s in_progress >/dev/null; bd create "a task of $1" -t task --parent "$e" --silent >/dev/null; echo "$e"; }
+parked_has() { grep -qs "\"$1\"" "$KOUJOU_STATE"/loop/*/parked.json; }
+
+ae=$(newepic "an epic whose plan waits"); script "$(mark AWAITING-APPROVAL "$ae")" "$(mark DONE "$ae")"; bgloop "$ae"
+until_ "parked_has $ae"; sleep 2.5; "$K" loop status > "$WORK/ask.status" 2>&1
+check "kj-5ch: a parked loop keeps running, re-checking without a pass" bash -c 'test ! -e "$0" && [ "$(cat "$1/count")" = 1 ] && grep -q "^loop: running .*waiting for you" "$2"' "$WORK/bg.rc" "$FC" "$WORK/ask.status"
+"$K" approve "$ae" > "$WORK/approve.out" 2>&1; until_ 'test -e "$WORK/bg.rc"'
+check "kj-5ch: koujou approve resumes the waiting loop: the next pass runs on the epic and the loop ends with it" bash -c '[ "$(cat "$0")" = 0 ] && [ "$(cat "$1/count")" = 2 ] && sed -n 2p "$1/args" | grep -q "^-p /factory-run $2 --headless" && grep -q "the loop (pid [0-9]*) picks this up" "$3"' "$WORK/bg.rc" "$FC" "$ae" "$WORK/approve.out"
+a2=$(newepic "an epic nobody runs")
+check "kj-5ch: approve with no loop running says how to start one" bash -c '"$0" approve "$1" | grep -q "no loop is running for this project: koujou loop start --epic $1"' "$K" "$a2"
+
+a3=$(newepic "a forgotten plan"); script "$(mark AWAITING-APPROVAL "$a3")"; s0=$SECONDS
+PATH="$FC/bin:$PATH" KOUJOU_LOOP_IDLE_HOURS=0.0006 timeout 60 "$K" loop start --epic "$a3" --foreground > "$WORK/idle.out" 2>&1; echo $? > "$WORK/idle.rc"
+check "kj-5ch: a park nobody answers ends the loop after --idle-hours, with a notification" bash -c '[ "$(cat "$0")" = 0 ] && [ "$2" -ge 2 ] && [ "$(cat "$1/count")" = 1 ] && grep -q "stopped waiting.*koujou loop start --epic $3" "$4/notifications.log" && grep -q "\"result\": \"idle-exit\"" "$4"/loop/*/log' "$WORK/idle.rc" "$FC" "$((SECONDS - s0))" "$a3" "$KOUJOU_STATE"
+script "$(mark AWAITING-APPROVAL "$a3")"; bgloop "$a3"; until_ "parked_has $a3"; touch "$(loopd)/STOP"; until_ 'test -e "$WORK/bg.rc"'
+check "kj-5ch: a STOP file ends a loop that waits on a park" bash -c '[ "$(cat "$0")" = 0 ] && [ "$(cat "$1/count")" = 1 ] && grep -q "\"result\": \"stopped\"" "$2"/loop/*/log' "$WORK/bg.rc" "$FC" "$KOUJOU_STATE"
+script "$(mark STOP "over budget")" "$(mark DONE "$lep")"; bgloop "$lep"; until_ "parked_has $lep"; "$K" loop resume "$lep" > "$WORK/resume.out" 2>&1; until_ 'test -e "$WORK/bg.rc"'
+check "kj-5ch: koujou loop resume lifts a STOP park and the waiting loop goes on" bash -c '[ "$(cat "$0")" = 0 ] && [ "$(cat "$1/count")" = 2 ] && grep -q "no longer parked" "$2"' "$WORK/bg.rc" "$FC" "$WORK/resume.out"
+
+# the dialog: KOUJOU_NOTIFY cleared, a fake osascript on the PATH
+ad=$(newepic "Export posts as CSV"); mkdir -p "docs/factory/ad" && printf -- '---\nstatus: draft\n---\n# R\n' > docs/factory/ad/requirements.md && printf -- '---\nstatus: draft\n---\n# P\n' > docs/factory/ad/plan.md
+bd update "$ad" --spec-id docs/factory/ad/requirements.md >/dev/null 2>&1 || bd update "$ad" --set-metadata spec_id=docs/factory/ad/requirements.md >/dev/null
+osa "Open plan" "Approve"; script "$(mark AWAITING-APPROVAL "$ad")" "$(mark DONE "$ad")"
+KOUJOU_NOTIFY= bgloop "$ad"; until_ 'test -e "$WORK/bg.rc"'
+check "kj-0x4: on AWAITING-APPROVAL the loop shows a dialog titled with the project: the epic, its tasks, buttons Later, Open plan, Approve" bash -c 'awk "/^--- call 1/{f=1;next} /^--- call/{f=0} f" "$0/calls" > "$0/c1"; grep -q "display dialog" "$0/c1" && grep -qx "koujou: loop" "$0/c1" && grep -q "$1: Export posts as CSV" "$0/c1" && grep -q "1 task(s)" "$0/c1" && [ "$(tail -3 "$0/c1" | tr "\n" ,)" = "Later,Open plan,Approve," ]' "$OSA" "$ad"
+check "kj-0x4: Open plan opens the plan file and asks again, without that button" bash -c 'grep -q "docs/factory/ad/plan.md" "$0/opened" && awk "/^--- call 2/{f=1;next} /^--- call/{f=0} f" "$0/calls" | tail -2 | tr "\n" , | grep -qx "Later,Approve,"' "$OSA"
+check "kj-0x4: Approve runs koujou approve, and the waiting loop goes on to the next pass" bash -c 'bd show "$1" --json | grep -q plan_approved_at && [ "$(cat "$0/count")" = 2 ] && [ "$(cat "$2")" = 0 ] && grep -q "^status: approved" docs/factory/ad/requirements.md' "$FC" "$ad" "$WORK/bg.rc"
+
+bn=$(bd create "an epic that needs a key" -t epic --silent); bd update "$bn" -s in_progress --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null
+bt=$(bd create "charge cards" -t task --parent "$bn" --silent); nu=$(bd create "A Stripe test key" -t task --parent "$bn" -l factory:needs-user -d "Put STRIPE_KEY in .env.local" --silent); bd dep add "$bt" "$nu" >/dev/null
+osa "Done"; script "$(mark BLOCKED "$nu")" "$(mark DONE "$bn")"; KOUJOU_NOTIFY= bgloop "$bn"; until_ 'test -e "$WORK/bg.rc"'
+check "kj-0x4: a needs-user park asks what is needed and where, with Done and Later and no text field; Done runs koujou supply" bash -c 'grep -q "STRIPE_KEY in .env.local" "$0/calls" && grep -q "never in this dialog" "$0/calls" && ! grep -q "default answer" "$0/calls" && awk "/^--- call 1/{f=1;next} /^--- call/{f=0} f" "$0/calls" | tail -2 | tr "\n" , | grep -qx "Later,Done," && bd show "$1" --json | grep -q "\"status\": \"closed\"" && [ "$(cat "$2/count")" = 2 ]' "$OSA" "$nu" "$FC"
+
+oe=$(bd create "an epic with a one-way change" -t epic --silent); bd update "$oe" -s in_progress --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null
+ot=$(bd create "drop the column" -t task --parent "$oe" --silent); ow=$(bd create "Drop the legacy column" -t decision --parent "$oe" -l factory:decision,factory:one-way --silent)
+bd gate create --blocks "$ow" --reason "one-way: drops a column" >/dev/null; bd dep add "$ot" "$ow" >/dev/null; bd update "$ot" -s in_progress --set-metadata built_at=2026-11-29T00:00:00Z >/dev/null
+script "$(mark BLOCKED "$ow")" "$(mark DONE "$oe")"; PATH="$FC/bin:$PATH" KOUJOU_LOOP_IDLE_HOURS=0 "$K" loop start --epic "$oe" --foreground >/dev/null 2>&1
+osa "Release"; rm -f "$FC/count"; printf '%s' "$(mark DONE "$oe")" > "$FC/1.json"
+PATH="$OSA:$FC/bin:$PATH" KOUJOU_NOTIFY= "$K" ask "$oe" > "$WORK/ask.out" 2>&1; until_ 'test -e "$FC/count"'; until_ '! "$K" loop running >/dev/null 2>&1'
+check "kj-0x4: koujou ask brings back a one-way hold: Release runs koujou release, and starts a loop when none is running" bash -c 'awk "/^--- call 1/{f=1;next} /^--- call/{f=0} f" "$0/calls" | tail -2 | tr "\n" , | grep -qx "Later,Release," && bd show "$1" --json | grep -q "\"status\": \"closed\"" && grep -q "loop started" "$2" && [ "$(cat "$3/count")" = 1 ]' "$OSA" "$ow" "$WORK/ask.out" "$FC"
+
+al=$(newepic "an epic told by log"); osa "Approve"; script "$(mark AWAITING-APPROVAL "$al")"
+PATH="$OSA:$FC/bin:$PATH" KOUJOU_NOTIFY=log KOUJOU_LOOP_IDLE_HOURS=0 "$K" loop start --epic "$al" --foreground >/dev/null 2>&1
+PATH="$OSA:$PATH" KOUJOU_NOTIFY=log "$K" ask "$al" > "$WORK/asklog.out" 2>&1
+check "kj-0x4: with KOUJOU_NOTIFY=log no osascript runs; the log line and koujou ask print the exact command" bash -c 'test ! -e "$0/calls" && grep -q "$1 parked.*Answer: koujou approve $1" "$2/notifications.log" && grep -q "Answer: koujou approve $1" "$3" && ! bd show "$1" --json | grep -q plan_approved_at' "$OSA" "$al" "$KOUJOU_STATE" "$WORK/asklog.out"
+unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_POLL_SECONDS
 
 
 echo "  fixes from the second real loop run"

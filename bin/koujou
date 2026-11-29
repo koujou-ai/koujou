@@ -15,8 +15,10 @@
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou next <epic-id> | --label factory:pass-<n> | --queue [--json]   the epic's next step (approval, wave, review, validate, fix, ship, retro, done, blocked, parked), from beads and git
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you
-#   koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log
-#                      run the factory without a chat: one headless factory-run pass at a time, acting on each pass's marker
+#   koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log | resume <epic>
+#                      run the factory without a chat: one headless factory-run pass at a time, acting on each pass's marker;
+#                      a parked epic is waited on (re-checked every minute, up to --idle-hours, default 24) and goes on once answered
+#   koujou ask [<epic>]   ask again about a parked epic (a dialog on macOS: Approve, Done, Release), and run the answer
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
 #   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
 #   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
@@ -372,7 +374,14 @@ cmd_approve() { # the plan package is approved: stamp the epic, mark the work or
     fi
   else say "no work order found from the epic's spec_id: set status: approved on its documents yourself"; fi
   owner_resolve "$id" 'approv'
+  loop_hint "$id"
 }
+
+loop_hint() { # after an answer: a loop waiting on this project picks it up; with none running, say how to start one (kj-5ch)
+  local pid; if pid="$(python3 "$SRC/bin/koujou-loop.py" running 2>/dev/null)"; then say "the loop (pid $pid) picks this up within a minute"
+  else say "no loop is running for this project: koujou loop start ${1:+--epic $1}${1:---queue}"; fi
+}
+bead_parent() { bd show "$1" --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d.get("parent") or "")' 2>/dev/null || true; }
 
 cmd_supply() { # an input only the owner can produce is in place: resolve its gate and close it. Never the secret itself
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
@@ -385,6 +394,7 @@ cmd_supply() { # an input only the owner can produce is in place: resolve its ga
   owner_resolve "$id"
   bd update "$id" --set-metadata supplied_at="$(now)" >/dev/null
   bd close "$id" -r "supplied by the user${note:+: $note}" >/dev/null && say "supplied: closed $id"
+  loop_hint "$(bead_parent "$id")"
 }
 
 cmd_release() { # a held one-way slice may merge: resolve its gate and close the decision
@@ -394,6 +404,7 @@ cmd_release() { # a held one-way slice may merge: resolve its gate and close the
   owner_resolve "$id"
   bd update "$id" --set-metadata released_at="$(now)" >/dev/null
   bd close "$id" -r "released by the user${note:+: $note}" >/dev/null && say "released: closed $id; its slice may merge"
+  loop_hint "$(bead_parent "$id")"
 }
 
 cmd_notify() { # tell the owner: a macOS notification where there is one, always a line in the log; never fails the caller
@@ -720,6 +731,7 @@ case "${1:-}" in
   update) shift; cmd_update "$@";;
   allowlist) shift; [[ "${1:-}" == check ]] || { say "usage: koujou allowlist check"; exit 2; }; python3 "$SRC/bin/koujou-allowlist.py" check;;
   loop) shift; python3 "$SRC/bin/koujou-loop.py" "$@";;
+  ask) shift; python3 "$SRC/bin/koujou-loop.py" ask "$@";;
   link) cmd_link;;
   uninstall) cmd_uninstall;;
   *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$self" | sed 's/^# \{0,1\}//';; # the whole header, however long it grows

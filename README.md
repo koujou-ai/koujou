@@ -113,7 +113,8 @@ In your terminal:
 | `koujou converge <epic-id>` | After a validation round: may the fix loop go on? Says continue, which bug is stuck, or stop, from the run's record. |
 | `koujou next <epic-id>` | What an epic (or `--label factory:pass-<n>`) needs next, from beads and git: a Direct change (metadata `lane=direct`: no approval, no agents), approval, a build wave, the epic review, validation, a fix round, ship, retro, done, blocked behind a gate, or parked by the loop. `--queue` lists every approved or Direct epic in priority order; `--json` for the loop. |
 | `koujou wait <epic-id> start\|end` | Mark when a run stops to wait for you and when it resumes, so `koujou times` reports waiting apart from work. |
-| `koujou loop start --epic <id>\|--queue` / `status` / `stop` / `log` | Run the factory without a chat: one headless `/factory-run` pass at a time, each ending with a marker the loop acts on (continue, wait on CI or a time, park on approval, a blocker or STOP, done). Survives sleep, rate limits and a dead pass; a project has one loop. |
+| `koujou loop start --epic <id>\|--queue` / `status` / `stop` / `log` / `resume <epic>` | Run the factory without a chat: one headless `/factory-run` pass at a time, each ending with a marker the loop acts on (continue, wait on CI or a time, park on approval, a blocker or STOP, done). A parked epic is waited on and goes on once answered (`resume` lifts a STOP); survives sleep, rate limits and a dead pass; a project has one loop. |
+| `koujou ask [<epic>]` | Ask again about a parked epic: a macOS dialog whose Approve, Done or Release button runs the answer (the loop shows it when an epic parks), or the command to type. |
 | `koujou awake start\|stop\|status` | Keep the machine from sleeping while a run lasts (`caffeinate` on macOS, `systemd-inhibit` on Linux). The delivery loop starts it for you. |
 | `koujou direct start "<title>"` / `done <id> [--pr <url>]` | A bead for work done directly in the session, without factory stages: opened and claimed before the work, so the board shows it, with a branch `direct/<id>` when started on the base branch; closed with the pull request and the time. |
 | `koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]` | Ship a branch in one step: a small Direct change, or an epic or pass branch (`factory/<id>`, from its worktree or with `--branch`). Runs the gate from `FACTORY.md` where the branch is checked out, its `Fast gate` row when the diff against the base is Markdown only (a red gate, or one that rewrites tracked files, stops it), pushes, opens the pull request (with `--body-file`), waits for its checks, merges by the method in `FACTORY.md` only at the commit they passed on, deletes the remote branch, then watches the deploy run the merge started when the profile's deploy is a CI run on the base (or names, or runs with `--deploy`, its deploy command), and re-runs each `--verify` check until it passes or `--verify-for` minutes (default 30) run out: a check that never passes fails the ship. Stops at the pull request where the profile says the user merges. |
@@ -178,31 +179,24 @@ bd list --label factory:needs-user --status open
 
 ## 🔁 Running without a chat
 
-The same run needs no chat. `koujou loop` runs one headless `/factory-run` pass at a time, each with a fresh context, and keeps its state on disk, so it survives sleep, rate limits and a pass that dies. Start it in your project, on one epic or on every approved epic in priority order:
+The same run needs no chat. `koujou loop` runs one headless `/factory-run` pass at a time, each with a fresh context, with its state on disk: it survives sleep, rate limits and a dead pass. Start it on one epic or on the queue of approved epics:
 
 ```bash
 koujou loop start --epic <epic-id>
 koujou loop start --queue
 ```
 
-Decisions do not stop it: the factory takes its recommended option and records it. Three jobs stay yours, each one command:
+Decisions do not stop it: the factory takes its recommended option and records it. Three answers stay yours, each a click in a macOS dialog when an epic parks: **Approve** its plan (or open it first), **Done** once an input only you have (a key, access, a document) is where the dialog says, **Release** a held one-way change. The button runs the command; in a chat, say yes. Without a dialog, the notification names it:
 
 ```bash
-koujou approve <epic>    # the plan (requirements, design, tasks) is approved
-koujou supply <bead>     # an input only you have (a key, access, a document) is where the bead says
-koujou release <bead>    # a held one-way change (deleted data, money spent, a message sent) may merge
+koujou approve <epic>
+koujou supply <bead>     # never the secret itself
+koujou release <bead>
 ```
 
-Never pass a secret to `koujou supply`. An epic that waits on you is parked; with `--queue` the next one goes on meanwhile. Once you have answered, a loop still running picks it up; one that has ended, you start again.
+The loop waits on a parked epic, re-checking every minute, and goes on once you answer; with `--queue` the next epic runs meanwhile. Clicked Later? `koujou ask` brings the dialog back. A park unanswered for 24 hours ends the loop.
 
-You are told when a plan is ready, when something waits on you, and when an epic stops or is done: by a notification (always also a line in `~/.koujou/notifications.log`) and on the board. To look for yourself:
-
-```bash
-koujou loop status
-koujou loop log
-```
-
-`koujou loop stop` ends the loop after its current pass; `--now` kills the pass too. The design is in [`docs/design/loop.md`](docs/design/loop.md).
+Notifications (always also a line in `~/.koujou/notifications.log`) and the board tell you when something waits on you or an epic stops or is done. Or look: `koujou loop status`, `koujou loop log`. `koujou loop stop` ends the loop after its pass; `--now` kills the pass too. The design is in [`docs/design/loop.md`](docs/design/loop.md).
 
 ## 🏭 The workers
 
