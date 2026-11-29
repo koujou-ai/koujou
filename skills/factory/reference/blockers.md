@@ -1,18 +1,32 @@
-# Prerequisites and blockers: getting what only the user can provide
+# Blockers and decisions: what waits for the user, and what never does
+<!-- protected: blockers -->
 
-Agents can write code; they cannot conjure an API key, an account, a DNS record, a design asset or a business decision. Work that needs one of these either waits for the user or goes ahead on a stand-in. The factory's job is to find these needs **early**, ask for them **once, together**, and keep everything else moving when an answer is not available.
+Agents can write code; they cannot conjure an API key, an account or a signed contract. Those are **blockers**, and only the work behind them waits. Every other choice is a **decision**: the factory makes it, records it and goes on. The factory's job is to find blockers **early**, ask for them **once, together**, and never stop the rest of the work for an answer.
 
-## What counts as a prerequisite
+## Blockers: inputs only the user can produce
 
-Anything outside the repo that the work needs and an agent cannot produce:
+- **Credentials** — API keys, OAuth client ids, cloud profiles, webhook secrets
+- **Accounts and access** — repo or registry permissions, test accounts, a sandbox tenant, an allow-listed IP, a manual step only the user can take (approve an app, click a confirmation email, sign in once with a real account)
+- **Third-party documents and data** — an integration doc, a contract, a schema or data export from another team
+- **Paid actions** — a billing plan, a domain, anything that spends the user's money to set up
 
-- **Credentials and access** — API keys, OAuth client ids, cloud profiles, repo or registry permissions, test accounts, webhook secrets
-- **External setup** — a third-party app registration, a domain or DNS record, a billing plan, a sandbox tenant, an allow-listed IP
-- **Production changes the deploy does not make** — a new table, index, queue, environment variable or secret, or a data migration, where the project's normal deploy ships code only. Code that fails open or falls back when the thing is missing will look shipped while doing nothing
-- **Decisions** — a product or pricing choice, anything that spends money or is hard to reverse, a legal or brand call, and any behaviour the issue leaves open where the options differ in security or in what users are promised (which hosts a redirect may go to; whether one part of the system may write another's data)
-- **Assets and data** — logos, copy, sample files, a data export, a schema from another team
-- **Permission** — something the factory could do itself but the profile reserves for the user: deploying infrastructure, running a migration, editing a legal page, spending money. This is a question of yes or no, and it is asked with the others up front: "this work needs a new table in production; may the factory create it, or will you?" A permission discovered at the end of the run holds a finished branch hostage to a one-word answer
-- **People** — a manual step only the user can do (approve an app, click a confirmation email, sign in once with a real account)
+Each is a `factory:needs-user` bead with a gate that blocks only the work behind it. The user marks it done with `koujou supply <bead> --note "<where it is now>"`, never the secret itself.
+
+## Everything else is a decision
+
+Wording, a default, a product choice, a draftable asset: the factory takes the option it recommends and records a `factory:decision` bead (type `decision`, a child of the epic, closed at once) with the choice, the alternatives and how to reverse it. Work goes on; the user reads the decisions in the report and can reverse any of them.
+
+```bash
+bd create "<the choice>" -t decision --parent <epic> -l factory:decision --silent -d "$(printf '%s\n' \
+  '## Decision' '<chosen>' '## Rationale' '<why>' '## Alternatives Considered' '<options>; reverse: <how>')"
+bd close <id> --reason "recorded"
+```
+
+### One-way decisions: built, but the merge waits
+
+A decision is **one-way** when no revert restores the old state: deleting or overwriting data, a message to real people, spending money, an auth or permission boundary, text users rely on (legal pages, pricing, promises), a third-party registration, a production change the profile reserves for the user. The factory still builds its recommended option; only that slice's merge waits. The decision bead also gets `factory:one-way`, stays open behind a gate (`bd gate create --blocks <id> --reason "one-way: <what merging would do>"`) and blocks the task that carries it (`bd dep add <task> <id>`, so the built task shows as held); the task lands on the epic branch as usual; `factory-ship` opens the pull request but merges only after `koujou release <bead>`. To ship the rest first, keep a slice with no dependents off the epic branch and ship it after the release.
+
+Most such choices belong in the plan package, so holds stay rare; the epic review checks every classification. For a drafted text users will read, quote the new sentences in full in the hold (a summary of a promise is not the promise), and make every sentence true of the product as shipped, or file an issue for the missing part and say so beside the quote.
 
 ## Stage 1: sweep for them up front
 
@@ -22,7 +36,7 @@ Anything outside the repo that the work needs and an agent cannot produce:
 |---|---|---|---|---|---|
 | P1 | Stripe test secret key, as `STRIPE_SECRET_KEY` in `.env.local` | R3 | Create checkout sessions | pending | Build against a fake gateway behind the same interface; real-key verification moves to the next pass |
 
-Then ask the user for all of them in one message, at the approval gate, each with what exactly is needed, where to put it, and what happens if they cannot provide it now. For anything the factory could do itself given leave (a production change, a page's wording), ask for the leave rather than for the deed, and say exactly what the factory would run or write. Three answers are possible, and all three are fine:
+Then ask the user for all of them in one message, at the approval gate, each with what exactly is needed, where to put it, and what happens if they cannot provide it now. The plan's decisions go in the same message, each with the option the factory recommends and, for a one-way one, exactly what it would run or write; approving the plan approves them, so they need no hold later. Three answers are possible, and all three are fine:
 
 - **Provided** → status `provided`. Verify it works with the cheapest possible call before relying on it.
 - **Later** → status `pending`. The work that needs it is planned behind a gate (below) and everything else proceeds.
@@ -53,26 +67,14 @@ Then shape the plan so as little as possible sits behind it:
 
 Some needs only appear once someone is in the code. The path is always the same:
 
-1. **The worker stops guessing.** A builder, tester or validator that hits a need only the user can meet does not invent a value, hard-code a placeholder that looks real, skip the check silently, or go hunting through the machine for credentials it was not given. It finishes what does not depend on the need and reports it under `needs_user`, stating what is needed, why, what it tried, and what stand-in would let work continue.
-2. **The orchestrator records it** as a `factory:needs-user` bead with a gate, blocking exactly the work that needs it, and adds it to the requirements' prerequisite table.
-3. **The orchestrator keeps the factory running** on everything not behind the gate.
-4. **The orchestrator tells the user**, choosing the moment by impact:
-   - On the critical path (nothing else can proceed, or most of the epic is behind it) → now.
-   - It will block the merge (a production change someone must make, a permission, a decision the shipped code depends on) → at the next wave boundary, while building continues. Never hold it for the final report: the second real pass finished with three such asks, all known for hours, and the validated branch then waited on answers that took the user one line.
-   - Otherwise → batched, at the next natural stop (before deploy, in the report). One message listing every open need beats five interruptions.
-5. **When the user answers**, verify the thing works, `bd gate resolve <gate>`, close the prerequisite bead, and the blocked tasks reappear in `bd ready`.
+1. **The worker stops guessing.** A builder, tester or validator that hits a blocker does not invent a value, hard-code a placeholder that looks real, skip the check silently, or go hunting through the machine for credentials it was not given. It finishes what does not depend on it and reports it under `needs_user`: what is needed, why, what it tried, and what stand-in would let work continue. A choice it would have to guess is not a blocker: it takes the recommended option and reports it under `notes`, and the orchestrator records the decision.
+2. **The orchestrator sorts it.** A real blocker becomes a `factory:needs-user` bead with a gate, blocking exactly the work that needs it, and a row in the prerequisite table. Anything else becomes a decision bead as above, one-way or not.
+3. **The factory keeps running** on everything not behind a gate; a one-way hold blocks nothing until the ship.
+4. **The user hears of it at once**, in one line with what to run: `koujou notify "<project>: needs you" "<what, where> — then: koujou supply <bead>"` (`koujou release <bead>` for a hold).
+5. **When the user has supplied it** (`koujou supply <bead>` resolves the gate and closes the bead; in a chat, do that yourself), the blocked tasks reappear in `bd ready`, and the first of them verifies the thing with the cheapest real call.
 6. **If the epic finishes first**, the gated tasks are moved out of it (`bd update <task> --parent "" --add-label factory:deferred`; the gate stays), and the report lists them under "Waiting on you" with exactly what is needed to pick them up in the next pass.
 
-What is waiting on the user, at any time: `bd list --label factory:needs-user --status open` and `bd gate list`.
-
-## Bring a draft, not a question
-
-When the need is something the factory can produce and the user only has to approve (wording for a page, a config value, a default behaviour, a migration script), produce it. Make the change as its own commit on the branch, name it in the pull request as awaiting the user's eye, and show the user the result. "Two legal pages need your wording" sent a user away to write prose; the same user, asked again, said to draft it. A bare question is for choices where the factory has no basis to prefer one answer.
-
-Two limits on drafts of anything the public or a customer will read (legal pages, pricing, emails):
-
-- Quote the new sentences to the user in full. A summary of a promise is not the promise.
-- Every sentence must be true of the product as shipped. If the draft commits the user to something nothing implements ("removed on request by email"), either reword it or file an issue for the missing part and say so beside the quote.
+What is waiting on the user, at any time: `bd list --label factory:needs-user --status open`, `bd list --label factory:one-way --status open` and `bd gate list`.
 
 ## Asking so that it gets answered
 
@@ -91,3 +93,4 @@ When the run can do nothing more until the user answers, `koujou wait <epic or r
 - A secret goes where the profile says (an env file that is git-ignored, a secret manager). It never goes into a bead, a comment, a commit, a log, a report, or an agent brief. Refer to secrets by variable name.
 - Ask the user to place the secret themselves rather than paste it into the conversation, when that is practical.
 - An agent given access to a credential uses it only for the task it was given for, against test or sandbox systems unless the profile says otherwise.
+<!-- /protected -->

@@ -82,7 +82,7 @@ def compute(holder, issues):
     """(over, line) from the run's holder (epic or run record) and its issues, already read."""
     meta = (holder or {}).get("metadata") or {}
 
-    planned = sum(1 for d in issues if d.get("issue_type") != "bug")
+    planned = sum(1 for d in issues if d.get("issue_type") not in ("bug", "decision") and "factory:decision" not in (d.get("labels") or []))
     runs = sum(num((d.get("metadata") or {}).get("agent_runs")) for d in issues) + num(meta.get("agent_runs"))
     agents = int(real(meta.get("agent_budget")) or profile("max_agent_runs") or max(10, 3 * planned))
     hours = real(meta.get("time_budget_h")) or profile("time_budget_hours") or max(4, planned)

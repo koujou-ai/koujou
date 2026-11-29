@@ -15,14 +15,14 @@ Checked against `bd` 1.3.4. Run `bd <command> --help` if a flag is rejected; the
 | `epic` | One deliverable outcome | Success Criteria |
 | `task` / `feature` | One builder session of work | Acceptance Criteria |
 | `bug` | A defect found by review or validation | Steps to Reproduce, Acceptance Criteria |
-| `decision` | A choice that blocks work until the user makes it | Decision, Rationale, Alternatives Considered |
+| `decision` | A choice the factory made and recorded (`factory:decision`, closed at once), or a one-way one whose merge is held (`factory:one-way`, open behind a gate); see `blockers.md` | Decision, Rationale, Alternatives Considered |
 | `spike` | Time-boxed investigation whose output is knowledge | Goal, Findings |
 
 Fields: `description` says what and why and names the requirement ids it serves (`R3`). `acceptance_criteria` is a checklist an outsider can verify. `design` carries implementation notes, the files expected to change, and anything from `design.md` the builder needs. Use `--spec-id` to point at the work order's requirements file.
 
 Priority: P0 broken now, P1 this epic cannot ship without it, P2 normal, P3 nice to have, P4 backlog.
 
-Labels: `factory:stuck` (hit the attempt cap, waiting on the user), `factory:needs-user` (a prerequisite only the user can provide; see `blockers.md`), `factory:deferred` (logged for a later phase), `qa` (the epic's acceptance-suite task), `security` (a task a security reviewer must read, or a bug the security review found), `factory:pass-<n>` (an issue picked for a backlog pass), `factory:run` (a pass's run record: the task that holds the run's timestamps and counters, since a pass has no epic), `factory:awaiting-merge` (built, reviewed and validated on the epic branch; closed by `factory-ship` when it reaches the base branch), `factory:lesson` (in the factory's own tracker: something a run showed the factory should change, filed when seen, closed by the retro that acts on it), `area:<name>` when useful.
+Labels: `factory:stuck` (hit the attempt cap, waiting on the user), `factory:needs-user` (an input only the user can provide, behind a gate; the user runs `koujou supply <id>`; see `blockers.md`), `factory:decision` (a choice the factory made, with the alternatives and how to reverse it), `factory:one-way` (a decision no revert undoes: built, but its merge waits until the user runs `koujou release <id>`), `factory:deferred` (logged for a later phase), `qa` (the epic's acceptance-suite task), `security` (a task a security reviewer must read, or a bug the security review found), `factory:pass-<n>` (an issue picked for a backlog pass), `factory:run` (a pass's run record: the task that holds the run's timestamps and counters, since a pass has no epic), `factory:awaiting-merge` (built, reviewed and validated on the epic branch; closed by `factory-ship` when it reaches the base branch), `factory:lesson` (in the factory's own tracker: something a run showed the factory should change, filed when seen, closed by the retro that acts on it), `area:<name>` when useful.
 
 Time: beads stamps `created_at`, `started_at` (on claim) and `closed_at` itself. The run adds `claimed_at`, `built_at`, `reviewed_at`, `merged_at` and `agent_runs` on tasks, and `security_at`, `validated_at` and `shipped_at` on the epic, as metadata (`bd update <id> --set-metadata built_at=$(date -u +%FT%TZ)`). `bd list --json` leaves metadata out, so read it with `bd show <id> --json`, or let `koujou times <epic-id>` add it up. Time the run spends stopped for an answer is kept apart: `koujou wait <epic-id> start` when it stops, `koujou wait <epic-id> end` when it resumes (add `--sandbox` where the run's other writes use it); the total is `waited_s` on the epic or run record.
 
@@ -79,7 +79,7 @@ bd gate list
 bd gate resolve <gate-id>
 ```
 
-A gated issue drops out of `bd ready` until the gate is resolved. Use gates for: a stuck task, a `decision`, deploy approval.
+A gated issue drops out of `bd ready` until the gate is resolved. Use gates for: a stuck task, a `factory:needs-user` input, a `factory:one-way` hold, plan approval. The user resolves them without a chat: `koujou approve <epic>`, `koujou supply <bead>`, `koujou release <bead>`.
 
 ## Worktrees
 

@@ -173,6 +173,21 @@ for name, path in agents.items():
     if str(path.relative_to(ROOT)) not in covered:
         warns.append(f"no scenario has agents/{name}.md as its subject")
 
+# 10. the skills do not grow unnoticed: every word costs attention on every run. The total may exceed the recorded
+# baseline by at most WORD_MARGIN; a change that needs more records a new baseline in the same commit, in the open.
+WORD_MARGIN = 500
+words = sum(len(p.read_text().split()) for p in [*ROOT.glob("skills/**/*.md"), *agents.values()])
+baseline_file = ROOT / "tests/static/words.baseline"
+try:
+    baseline = int(baseline_file.read_text().split()[0])
+except (OSError, ValueError, IndexError):
+    baseline = None
+    fail(f"{baseline_file.relative_to(ROOT)}: missing or not a number (record the count: {words})")
+print(f"  words: {words} in skills and workers (baseline {baseline}, margin {WORD_MARGIN})")
+if baseline is not None and words > baseline + WORD_MARGIN:
+    fail(f"skills and workers have {words} words, {words - baseline} over the baseline {baseline} (margin {WORD_MARGIN}): "
+         f"cut, or record the new count in tests/static/words.baseline in this commit and say why")
+
 for w in warns:
     print(f"  warn  {w}")
 for f in fails:

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "factory-run --headless pass marker",
+  "description": "The final message of every headless factory-run pass; koujou loop acts on it (docs/design/loop.md, the driver).",
+  "type": "object",
+  "properties": {
+    "marker": {"type": "string", "enum": ["CONTINUE", "WAIT", "AWAITING-APPROVAL", "BLOCKED", "DONE", "STOP"]},
+    "arg": {"type": "string", "description": "The epic, the blocking bead, or the reason"},
+    "wait": {
+      "type": "object",
+      "description": "Only with WAIT: what to wait for without the model",
+      "properties": {
+        "kind": {"type": "string", "enum": ["ci", "deploy", "time"]},
+        "id": {"type": "string", "description": "A GitHub Actions run id (ci, deploy) or an ISO 8601 time (time)"}
+      },
+      "required": ["kind", "id"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["marker", "arg"],
+  "additionalProperties": false
+}
