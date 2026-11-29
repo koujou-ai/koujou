@@ -2,6 +2,16 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — the CLI after the first loop run on koujou (kj-1vg.3, .6, .7, kj-fb7)
+
+The first `koujou loop` run on koujou itself (a README edit, kj-07q) took 79 minutes, 59 of them test runs or waits on them. Fixed in the CLI:
+
+- **tests/lib/sections.py, expect.sh `only_sections`**: with `KOUJOU_CHECK=<regex>` the CLI suite runs only the sections holding a matching check, plus the sections they lean on (a variable, function or `$WORK` path defined earlier, or the directory the section before ended in). A filtered run that fails runs every section before it fails, so a dependency the reading missed costs time, never a false FAIL. Before, the filter only hid assertions and every section still built its fixtures. Expected effect: `koujou accept <task>` with `KOUJOU_CHECK='<id>' bash tests/cli/test_koujou.sh` costs its own section: `KOUJOU_CHECK=kj-po8.4` took 4m20s, now 22s.
+- **bin/koujou-allowlist.py, `koujou init`**: `allowlist check` also fails when Claude Code has not trusted the repository (`projects[<toplevel>].hasTrustDialogAccepted` in `~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json`), saying how to trust it; `init` prints the same note. The run's headless passes printed "Ignoring 39 permissions.allow entries … not been trusted" while the check said ok. Expected effect: the loop refuses to start in an untrusted workspace instead of running passes that are denied everything.
+- **`koujou notify`**: `KOUJOU_NOTIFY=log` writes the log line without a desktop notification; the CLI tests set it, and `$CLAUDE_CONFIG_DIR` to a temp directory. The tests' fake loops parked in temp repositories and the owner got real notifications.
+- **`koujou loop status`**: re-reads the step from `koujou next` while a pass runs, and names the step the pass began at when it differs (it showed `awaiting-approval` long after the approval). `koujou times` totals still include time the machine slept: nothing records those gaps yet (the loop measures one only when a pass times out).
+- **`koujou approve`**: adds the plan files before committing them on the epic worktree; a pass that had not committed them yet made the commit fail with "pathspec did not match".
+
 ## 2026-11-29 — koujou runs on its own factory
 
 - **Changed:** koujou has a `FACTORY.md` profile and the headless allow-list `koujou init` writes, so `koujou loop` can deliver changes to koujou itself (gate `tests/run.sh`, pull request, merge as soon as CI passes).

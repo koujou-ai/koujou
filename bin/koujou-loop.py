@@ -633,15 +633,12 @@ def status(_):
     else:
         print("loop: not running" + (f" (last: {s.get('status')}, {s.get('updated')})" if s else ""))
     if s.get("epic"):
-        step, detail = s.get("step"), s.get("detail")
-        if not (pid and alive(pid)) and has_command("next"):  # not running: what the epic needs now, not at the last pass
-            r = koujou("next", s["epic"], "--json")
-            try:
-                n = json.loads(r.stdout)
-                step, detail = n.get("step"), n.get("detail")
-            except (ValueError, AttributeError):
-                pass
-        print(f"epic: {s['epic']}  step: {step or '?'}" + (f"  ({detail})" if detail else ""))
+        step, detail, began = s.get("step"), s.get("detail"), s.get("step")
+        n = Loop(d).ask_next(s["epic"])  # what the epic needs now: a pass moves it on (approval comes mid-pass), kj-1vg.7
+        if isinstance(n, dict):
+            step, detail = n.get("step"), n.get("detail")
+        print(f"epic: {s['epic']}  step: {step or '?'}" + (f"  ({detail})" if detail else "")
+              + (f"  [pass began at: {began}]" if pid and alive(pid) and began and began != step else ""))
     rec = read_json(d / "pass.json", {})
     if rec and alive(rec.get("pid")):
         print(f"pass: pid {rec['pid']} on {rec.get('epic')} since {rec.get('started')}")
