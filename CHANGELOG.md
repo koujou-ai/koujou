@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — trivial work stops paying for the whole run: Direct in the loop, a gate scoped to the diff (kj-1vg.1, .2, .4, .5)
+
+- **Changed:** `koujou next` returns `direct` for a bead marked `lane=direct` at intake (factory-plan sizes docs-only and few-line work Direct), with no plan approval, and `--queue` lists it; the headless pass makes the change itself and ships it with `koujou ship --bead`, no agents, ending `DONE`. `koujou ship` runs the profile's new `Fast gate` row when the diff against the base is Markdown only (koujou's: `tests/run.sh static`; CI runs the rest). factory-run runs the full gate once per epic on the assembled branch, not per landing (a landing is checked by its acceptance tests and the Fast gate), takes the base's CI run as the baseline, and never `tail -f`s a background gate. Documentation criteria are a validator's read, not CLI checks.
+- **Why:** the first `koujou loop` run on koujou itself, a README edit (kj-07q), took 79 minutes: 59 were test runs or waits on them (a baseline gate, accept, accept --red, accept again, accept --parent, two `timeout … tail -f` waits, a gate per landing and a fourth full gate at ship), 5 were agents.
+- **Expected effect:** the same README change runs through the loop in about 5–12 minutes: one pass, no agent, the static tier as its gate. Words: 35942 → about 36180, inside the margin.
+
 ## 2026-11-29 — the README says how to run the factory without a chat (kj-07q)
 
 - **Changed:** `README.md` has a section, "Running without a chat", after "How a run goes": start the loop on an epic or the queue, the owner's three jobs (`koujou approve`, `supply`, `release`), where they are told (notifications and their log, the board, `koujou loop status` and `log`), how to stop it, and a link to `docs/design/loop.md`. The "Ships by pull request" bullet, the `/factory-ship` row and step 5 of "How a run goes" now say the factory merges the pull request once it is mergeable. Checks in `tests/cli/test_koujou.sh` hold both.

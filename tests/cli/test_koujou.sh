@@ -803,4 +803,39 @@ assert len(s.split()) <= 250, len(s.split())' "$RD"
 check "kj-07q.1: the README no longer says the factory merges on the owner's approval" bash -c '! grep -q -i -e "merges when you approve" -e "merge with your approval" -e "Approve, and the factory merges it" "$0"' "$RD"
 check "kj-07q.1: the pull request bullet, the /factory-ship row and step 5 each say the factory merges once the pull request is mergeable" bash -c 'grep "^\* \*\*Ships by pull request:\*\*" "$0" | grep -q "mergeable" && grep "^| ./factory-ship. |" "$0" | grep -q "mergeable" && grep "^\*\*5\. It ships\.\*\*" "$0" | grep -q "mergeable"' "$RD"
 
+
+echo "  trivial work stops paying for the whole run (kj-1vg)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/state-direct"
+DR="$WORK/direct"; mkdir "$DR" && cd "$DR" && git init -q -b main && bd init --non-interactive --skip-agents --prefix dr >/dev/null 2>&1
+dstep() { "$K" next "$@" --json | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['step'], ' '.join(r['ready']))"; }
+de=$(bd create "Fix a README sentence" -t epic -p 1 --silent); bd update "$de" --set-metadata lane=direct >/dev/null
+check "kj-1vg.1: an epic sized Direct (lane=direct) is the direct step, with no plan approval and no tasks, itself ready" test "$(dstep $de)" = "direct $de"
+check "kj-1vg.1: next --queue lists the Direct epic though no plan was approved" bash -c '"$0" next --queue --json | python3 -c "import json,sys; assert [(r[\"epic\"], r[\"step\"]) for r in json.load(sys.stdin)]==[(sys.argv[1], \"direct\")]" "$1"' "$K" $de
+dg=$(bd gate create --blocks $de --reason "Waiting on the user: access" 2>/dev/null | sed -n 's/.*Created gate \([^ ]*\).*/\1/p')
+check "kj-1vg.1: a Direct epic behind a gate is blocked, naming it" bash -c '[ -n "$1" ] && "$0" next "$2" | grep -q "^blocked: .*$1"' "$K" "$dg" $de
+bd gate resolve $dg >/dev/null 2>&1 || bd close $dg >/dev/null
+bd update $de --set-metadata shipped_at=2026-11-29T00:00:00Z >/dev/null
+check "kj-1vg.1: a shipped Direct epic is done, with no retro step" test "$(dstep $de)" = "done "
+# the loop driver runs a pass on a Direct epic (it is not parked as awaiting approval) and DONE ends it
+dl=$(bd create "Another sentence" -t epic --silent); bd update "$dl" --set-metadata lane=direct >/dev/null
+python3 "$TESTS_DIR/../bin/koujou-allowlist.py" write >/dev/null
+script "$(mark DONE "$dl")"
+(export KOUJOU_CLAUDE="$FC/bin/claude" KOUJOU_LOOP_NO_AWAKE=1; PATH="$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$dl" --foreground > "$WORK/dloop.out" 2>&1; echo $? > "$WORK/dloop.rc")
+check "kj-1vg.1: the loop runs a headless pass on a Direct epic (step direct) and ends on its DONE" bash -c '[ "$(cat "$0/count")" = 1 ] && [ "$(cat "$1")" = 0 ] && head -1 "$0/args" | grep -q "^-p /factory-run $2 --headless" && grep -q "(step: direct)" "$3"' "$FC" "$WORK/dloop.rc" "$dl" "$WORK/dloop.out"
+
+# koujou ship runs the profile's Fast gate for a Markdown-only diff, the full gate otherwise
+FG="$WORK/fastgate"; mkdir "$FG" && cd "$FG" && git init -q -b main
+printf '# P\n\n| Purpose | Command |\n|---|---|\n| Gate | `touch full-ran` |\n| Fast gate | `touch fast-ran` |\n\n## Git policy\n- Base branch: `main`\n- Push: never (no remote)\n- Integration: local merge into base\n' > FACTORY.md
+printf 'full-ran\nfast-ran\n' > .gitignore; echo '# R' > README.md; echo 'x' > code.sh
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm base
+git worktree add -q -b docs "$WORK/fg-docs" && echo 'more' >> "$WORK/fg-docs/README.md" && git -C "$WORK/fg-docs" -c user.name=t -c user.email=t@example.test commit -qam "docs only"
+git worktree add -q -b code "$WORK/fg-code" && echo 'y' >> "$WORK/fg-code/code.sh" && echo 'more' >> "$WORK/fg-code/README.md" && git -C "$WORK/fg-code" -c user.name=t -c user.email=t@example.test commit -qam "code and docs"
+check "kj-1vg.2: ship --dry-run on a Markdown-only diff would run the Fast gate" bash -c '"$0" ship --branch docs --dry-run | grep -q "would: run the gate: touch fast-ran"' "$K"
+check "kj-1vg.2: ship --dry-run on a diff with code would run the full gate" bash -c '"$0" ship --branch code --dry-run | grep -q "would: run the gate: touch full-ran"' "$K"
+check "kj-1vg.2: ship of a Markdown-only branch runs only the Fast gate, where the branch is checked out, then merges" bash -c '"$0" ship --branch docs | grep -q "merged docs into main" && test -e "$1/fast-ran" && test ! -e "$1/full-ran"' "$K" "$WORK/fg-docs"
+sed -i.bak '/Fast gate/d' FACTORY.md && rm -f FACTORY.md.bak && git -c user.name=t -c user.email=t@example.test commit -qam "no fast gate"
+git worktree add -q -b docs2 "$WORK/fg-docs2" && echo 'again' >> "$WORK/fg-docs2/README.md" && git -C "$WORK/fg-docs2" -c user.name=t -c user.email=t@example.test commit -qam "docs again"
+check "kj-1vg.2: with no Fast gate row a Markdown-only diff runs the full gate" bash -c '"$0" ship --branch docs2 --dry-run | grep -q "would: run the gate: touch full-ran"' "$K"
+unset KOUJOU_STATE
+
 finish

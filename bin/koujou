@@ -20,7 +20,7 @@
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
 #   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
 #   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
-#                      a Direct change, epic or pass: gate, push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
+#                      a Direct change, epic or pass: gate (the Fast gate for a Markdown-only diff), push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
 #   koujou stamp <id> <key>...     set each metadata key to the current UTC time (built_at, merged_at…), for passes that may not use $(…)
 #   koujou approve <epic> [--note <text>]   the plan is approved: stamps plan_approved_at, marks the work order approved, lifts an approval gate
 #   koujou supply <bead> [--note <where>]   a factory:needs-user input is in place (never the secret itself): resolves its gate, closes it
@@ -443,6 +443,14 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   current="$(git branch --show-current)"; branch="${branch:-$current}"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
+  # A Markdown-only diff runs the profile's Fast gate, where it has one: the full gate tests code that did not change
+  # (a README edit on koujou waited 10 minutes on its CLI suite). CI still runs the rest on the pull request.
+  local fast changed against="$base"; fast="$(profile_cell 'Fast gate' "$profile")"
+  if [[ -n "$fast" && -n "$gate" ]]; then
+    git rev-parse -q --verify "refs/heads/$base" >/dev/null || against="origin/$base"
+    changed="$(git diff --name-only "$against...$branch" 2>/dev/null || true)"
+    if [[ -n "$changed" ]] && ! grep -qviE '\.(md|markdown)$' <<<"$changed"; then gate="$fast"; say "Markdown-only diff against $base: the fast gate"; fi
+  fi
   # The checkout that holds the branch (this one, or an epic worktree): the gate runs there and it must be clean.
   tree="$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == "branch " b { print w; exit }')"
   if [[ -n "$tree" ]]; then

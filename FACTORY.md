@@ -13,6 +13,7 @@ Run from the repo root.
 | Install | none (`bd` and `python3` on the PATH) |
 | Local services | none |
 | Gate | `tests/run.sh` (static checks and CLI tests against real beads in temp directories, a few minutes); CI also runs `tests/run.sh setups` |
+| Fast gate | `tests/run.sh static` (seconds: references, frontmatter, scripts parse, the words budget); CI runs the rest |
 | Run locally | `bin/koujou <command>` from the checkout under test (never the bare installed `koujou`, which is the main checkout) |
 | Worktree setup | none |
 | Deploy | none. Merging to `main` is the release: every session on this machine runs the main checkout through `koujou link` |
