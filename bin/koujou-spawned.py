@@ -25,7 +25,8 @@ BOX = {"builder": 60, "reviewer": 30, "epic-review": 45, "validator": 60, "teste
 DONE_STAMP = {"builder": "built_at", "reviewer": "reviewed_at", "validator": "validated_at"}
 
 
-OUTCOMES = ("done", "blocked", "fail", "pass", "withdrawn")  # withdrawn: continued, then not used (kj-vfd)
+OUTCOMES = ("done", "blocked", "fail", "pass", "withdrawn", "lost")  # withdrawn: continued, then not used (kj-vfd);
+# lost: left live by a koujou loop pass that is gone (kj-po8.2)
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 

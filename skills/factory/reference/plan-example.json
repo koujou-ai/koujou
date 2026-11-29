@@ -5,6 +5,7 @@
       "title": "Users can export their posts as CSV",
       "type": "epic",
       "priority": 2,
+      "spec_id": "docs/factory/csv-export/requirements.md",
       "description": "Serves R1-R3 in docs/factory/csv-export/requirements.md.\n\n## Success Criteria\n- A signed-in user downloads a CSV of their posts from the Posts page\n- The file opens in Excel and Google Sheets with correct columns and encoding\n- Export of 10k posts completes in under 10s",
       "design": "Streamed response from a new route handler; no new storage. See design.md §3."
     },

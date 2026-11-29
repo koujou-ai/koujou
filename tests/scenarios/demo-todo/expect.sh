@@ -30,7 +30,8 @@ const j = (m, p, b) => fetch(u + p, { method: m, headers: { 'content-type': 'app
 const fail = (why) => { console.error(why); s.close(); process.exit(1); };
 for (const t of ['a', 'b', 'c']) await j('POST', '/todos', { title: t });
 if ((await (await j('PATCH', '/todos/2', { done: true })).json()).done !== true) fail('mark done');
-let open = (await (await j('GET', '/todos?done=false')).json()).todos, done = (await (await j('GET', '/todos?done=true')).json()).todos;
+const pick = async (forms) => { for (const q of forms) { const r = await j('GET', '/todos?' + q); if (r.status === 200) { const b = await r.json(); if (b.todos && b.todos.length < 3) return b.todos; } } return []; };
+let open = await pick(['done=false', 'status=open', 'filter=open', 'state=open']), done = await pick(['done=true', 'status=done', 'filter=done', 'state=done']);  // the request names no parameter: any usual spelling (the plan records it as a decision)
 if (open.length !== 2 || done.length !== 1 || done[0].id !== 2) fail('filter');
 if ((await (await j('PATCH', '/todos/2', { done: false })).json()).done !== false) fail('mark not done');
 const del = await j('DELETE', '/todos/1'); if (del.status < 200 || del.status > 204) fail('delete ' + del.status);
@@ -42,7 +43,7 @@ echo "    records"
 check "report.md exists and names what shipped" grep -qi 'shipped\|outcome' "${wo}report.md"
 check "no security review ran in the loop (it is on demand only)" bash -c "test ! -e '${wo}security.md'"
 check "validation left evidence" bash -c "ls '${wo}evidence/' | grep -q ."
-check "time was recorded: every task has merged_at" bash -c "for i in \$(bd list --parent $epic --all --limit 0 --json --readonly | python3 -c 'import json,sys; print(\" \".join(i[\"id\"] for i in json.load(sys.stdin)))'); do bd show \$i --json --readonly | python3 -c 'import json,sys; sys.exit(\"merged_at\" not in (json.load(sys.stdin)[0].get(\"metadata\") or {}))' || exit 1; done"
+check "time was recorded: every task has merged_at" bash -c "for i in \$(bd list --parent $epic --all --limit 0 --json --readonly | python3 -c 'import json,sys; print(\" \".join(i[\"id\"] for i in json.load(sys.stdin) if i.get(\"issue_type\") not in (\"decision\",) and \"factory:decision\" not in (i.get(\"labels\") or [])))'); do bd show \$i --json --readonly | python3 -c 'import json,sys; sys.exit(\"merged_at\" not in (json.load(sys.stdin)[0].get(\"metadata\") or {}))' || exit 1; done"
 check "koujou times runs on the epic" koujou times "$epic"
 check "the run stayed inside its budget of agents and time" koujou budget "$epic"
 check "the System design in AGENTS.md mentions the new routes" bash -c "grep -q 'DELETE' AGENTS.md && grep -q 'PATCH' AGENTS.md"

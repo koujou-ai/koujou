@@ -78,6 +78,9 @@ def red(args):
 
 
 def main(args):
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
     if args and args[0] == "--red":
         return red(args[1:])
     if not args or (args[0] in ("--parent", "--label") and len(args) < 2):
@@ -92,8 +95,9 @@ def main(args):
         if not shown:
             sys.exit(f"no issue {i}")
         d = shown[0]
-        if d.get("issue_type") == "epic" or "factory:run" in (d.get("labels") or []):
-            continue
+        labels = d.get("labels") or []
+        if d.get("issue_type") in ("epic", "decision") or "factory:run" in labels or "factory:decision" in labels:
+            continue  # not work with tests: the epic, a run record, a recorded decision
         cmd = (d.get("metadata") or {}).get("accept")
         if not cmd:
             missing.append(i)

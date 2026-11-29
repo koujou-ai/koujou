@@ -476,4 +476,319 @@ wd=$(bd create "continued, then not used" -t task --parent "$fep" --silent)
 "$K" spawned "$wd" --role builder --for "fix it" >/dev/null
 check "kj-vfd: reported --outcome withdrawn logs a continued agent that was not used" bash -c '"$0" reported "$1" --role builder --outcome withdrawn >/dev/null && bd show "$1" --json | grep -q "withdrawn" && "$0" times "$2" 2>/dev/null | grep -q withdrawn' "$K" "$wd" "$fep"
 
+
+echo "  kj-po8.4: the allow-list, pinning and the loosening check"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
+export KOUJOU_STATE="$WORK/pin-state"
+AL="$WORK/allow"; mkdir "$AL" && cd "$AL" && git init -q -b main
+printf '# Factory profile\n\n## Commands\n\n| Purpose | Command |\n|---|---|\n| Gate | `npm run lint && npm test` |\n' > FACTORY.md
+"$K" init >/dev/null 2>&1
+check "kj-po8.4: init writes an allow-list for the factory and the profile's gate, never bypassing" python3 -c 'import json; s=json.load(open(".claude/settings.json")); a=s["permissions"]["allow"]; assert all(r in a for r in ["Bash(git *)","Bash(gh *)","Bash(bd *)","Bash(koujou *)","Edit(/**)","Bash(npm test *)","Bash(npm run lint *)"]), a; assert "bypass" not in json.dumps(s); assert "bd prime" in json.dumps(s)'
+check "kj-po8.4: allowlist check passes the settings init wrote" bash -c '"$0" allowlist check | grep -q "allow rules"' "$K"
+"$K" init >/dev/null 2>&1
+check "kj-po8.4: init twice adds no rule twice" python3 -c 'import json; a=json.load(open(".claude/settings.json"))["permissions"]["allow"]; assert len(a)==len(set(a))'
+mkdir "$WORK/allow-mine" && cd "$WORK/allow-mine" && git init -q -b main && mkdir .claude
+printf '{"model": "mine", "permissions": {"allow": ["Bash(make *)"], "deny": ["Bash(rm *)"]}}' > .claude/settings.json
+check "kj-po8.4: init merges into an existing allow-list and says so" bash -c '"$0" init 2>&1 | grep -q "kept your 1 rules"' "$K"
+check "kj-po8.4: …keeping the owner's rules, deny list and other settings" python3 -c 'import json; s=json.load(open(".claude/settings.json")); p=s["permissions"]; assert s["model"]=="mine" and p["allow"][0]=="Bash(make *)" and p["deny"]==["Bash(rm *)"] and "Bash(git *)" in p["allow"]'
+mkdir "$WORK/allow-bad" && cd "$WORK/allow-bad" && git init -q -b main && mkdir .claude
+printf '{"permissions": {"allow": ["Bash(git *)",]}}' > .claude/settings.json; cp .claude/settings.json "$WORK/bad.json"
+check "kj-po8.4: init leaves settings that do not parse as they are, and says so" bash -c '"$0" init 2>&1 | grep -q "does not parse" && cmp -s .claude/settings.json "$1"' "$K" "$WORK/bad.json"
+check "kj-po8.4: allowlist check fails settings that do not parse, with the reason" bash -c 'o=$("$0" allowlist check); test $? = 1 && echo "$o" | grep -q "does not parse"' "$K"
+printf '{"hooks": {}}' > .claude/settings.json
+check "kj-po8.4: allowlist check fails settings with no allow-list" bash -c 'o=$("$0" allowlist check); test $? = 1 && echo "$o" | grep -q "no permissions allow-list"' "$K"
+printf '{"permissions": {"allow": ["Read"], "defaultMode": "bypassPermissions"}}' > .claude/settings.json
+check "kj-po8.4: allowlist check fails settings that bypass permissions" bash -c '! "$0" allowlist check' "$K"
+rm .claude/settings.json
+check "kj-po8.4: allowlist check fails when there are no settings" bash -c 'o=$("$0" allowlist check); test $? = 1 && echo "$o" | grep -q "no .claude/settings.json"' "$K"
+
+# koujou update from a copy of the factory that is not a git checkout, with HOME in the test: nothing real is relinked
+KC="$WORK/kc"; mkdir -p "$KC" "$WORK/home" && cp -R "$TESTS_DIR/../bin" "$TESTS_DIR/../skills" "$TESTS_DIR/../agents" "$KC/"
+PB="$WORK/pinned"; mkdir "$PB" && cd "$PB" && git init -q -b main && bd init --non-interactive --skip-agents --prefix pn >/dev/null 2>&1
+pe=$(bd create "an epic mid-run" -t epic --silent); pt=$(bd create "its task" -t task --parent "$pe" --silent)
+bd update "$pe" -s in_progress >/dev/null
+mkdir -p "$KOUJOU_STATE" && printf '%s\n' "$PB" > "$KOUJOU_STATE/projects"
+check "kj-po8.4: update goes ahead when no epic has live agents" bash -c 'HOME="$1" "$0" update | grep -q "nothing to pull"' "$KC/bin/koujou" "$WORK/home"
+bd update "$pt" --claim --set-metadata agent_live=builder@$(date -u +%FT%TZ) >/dev/null
+check "kj-po8.4: update refuses while an epic is in progress with a live agent, naming it" bash -c 'o=$(HOME="$1" "$0" update); test $? = 1 && echo "$o" | grep -q "$2: epic $3 in progress" && ! echo "$o" | grep -q "nothing to pull"' "$KC/bin/koujou" "$WORK/home" "$PB" "$pe"
+check "kj-po8.4: update --force goes ahead mid-epic" bash -c 'HOME="$1" "$0" update --force | grep -q "nothing to pull"' "$KC/bin/koujou" "$WORK/home"
+bd update "$pt" --set-metadata agent_live= >/dev/null
+mkdir -p "$KOUJOU_STATE/loop/abc"; printf '{"project": "%s", "pid": %s}' "$PB" $$ > "$KOUJOU_STATE/loop/abc/lock"
+check "kj-po8.4: update refuses while a loop is running, naming its project" bash -c 'o=$(HOME="$1" "$0" update); test $? = 1 && echo "$o" | grep -q "$2: koujou loop running"' "$KC/bin/koujou" "$WORK/home" "$PB"
+printf '{"project": "%s", "pid": 999999}' "$PB" > "$KOUJOU_STATE/loop/abc/lock"
+check "kj-po8.4: a lock left by a loop that is gone does not hold update" bash -c 'HOME="$1" "$0" update | grep -q "nothing to pull"' "$KC/bin/koujou" "$WORK/home"
+unset KOUJOU_STATE
+
+LC="$WORK/loosen"; mkdir -p "$LC/skills/x" && cd "$LC" && git init -q -b main
+printf -- '---\nname: x\n---\nIntro.\n\n<!-- protected: budgets -->\nAt most 3 builders.\n<!-- /protected -->\n\nkoujou spawned <task> --role builder\nkoujou spawned <epic> --role validator\nEach reviewer has a time box of 30 minutes.\nPlain words.\n' > skills/x/SKILL.md
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm base
+lc_try() { git checkout -q -B "$1" main && sed -i.bak "$2" skills/x/SKILL.md && rm -f skills/x/SKILL.md.bak && git -c user.name=t -c user.email=t@example.test commit -qam "$1"; }
+lc_try protected 's/At most 3 builders/At most 5 builders/'
+lc_try spawn '/role validator/d'
+lc_try lowered 's/30 minutes/20 minutes/'
+lc_try neutral 's/Plain words./Plainer words, said once./'
+LS="$TESTS_DIR/../scripts/loosening-check.sh"
+check "kj-po8.4: the loosening check flags an edit inside a protected section" bash -c 'o=$(bash "$0" main protected); test $? = 1 && echo "$o" | grep -q "protected section changed: skills/x/SKILL.md:7"' "$LS"
+check "kj-po8.4: the loosening check flags a removed koujou spawned line" bash -c 'o=$(bash "$0" main spawn); test $? = 1 && echo "$o" | grep -q "koujou spawned lines 2 -> 1"' "$LS"
+check "kj-po8.4: the loosening check flags a lowered time box" bash -c 'o=$(bash "$0" main lowered); test $? = 1 && echo "$o" | grep -q "a limit lowered"' "$LS"
+check "kj-po8.4: the loosening check passes a neutral edit" bash -c 'bash "$0" main neutral | grep -q "nothing flagged"' "$LS"
+check "kj-po8.4: the factory's skills and workers mark their protected sections" bash -c 'for f in skills/factory-run/SKILL.md skills/factory-retro/SKILL.md agents/factory-reviewer.md agents/factory-validator.md skills/factory/reference/blockers.md; do grep -q "<!-- protected: " "$0/$f" || exit 1; test "$(grep -c "<!-- protected: " "$0/$f")" = "$(grep -c "<!-- /protected -->" "$0/$f")" || exit 1; done' "$TESTS_DIR/.."
+echo "  the owner's commands: approve, supply, release, notify (kj-po8.3)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
+O="$WORK/owner"; mkdir "$O" && cd "$O" && git init -q -b main && bd init --non-interactive --skip-agents --prefix ow >/dev/null 2>&1
+mkdir -p docs/factory/x && printf -- '---\nstatus: draft\n---\n# R\n\nstatus: draft stays in the body\n' > docs/factory/x/requirements.md && printf -- '---\nstatus: draft\n---\n# D\n' > docs/factory/x/design.md
+oep=$(bd create "owner epic" -t epic --spec-id docs/factory/x/requirements.md --silent)
+bd gate create --blocks "$oep" --reason "Waiting on the user: approve the plan" >/dev/null
+bd gate create --blocks "$oep" --reason "not converging: R2 keeps failing" >/dev/null
+check "kj-po8.3: approve stamps plan_approved_at and marks the work order approved (frontmatter only)" bash -c '"$0" approve "$1" --note "looks right" >/dev/null && bd show "$1" --json | grep -q plan_approved_at && grep -qx "status: approved" docs/factory/x/requirements.md && grep -qx "status: approved" docs/factory/x/design.md && grep -q "status: draft stays" docs/factory/x/requirements.md' "$K" "$oep"
+check "kj-po8.3: approve resolves the approval gate and leaves any other gate" bash -c 'bd gate list --json | python3 -c "import json,sys; g=json.load(sys.stdin); assert len(g)==1 and \"converging\" in g[0][\"description\"], g"'
+check "kj-po8.3: approve of a bead that does not exist fails" bash -c '! "$0" approve ow-nope' "$K"
+key=$(bd create "P1: maps key in .env.local as MAPS_KEY" -t task -l factory:needs-user --silent); bd gate create --blocks "$key" --reason "Waiting on the user: maps key" >/dev/null
+real=$(bd create "real maps call" -t task --silent); bd dep add "$real" "$key" >/dev/null
+check "kj-po8.3: supply refuses a note that looks like the secret, and changes nothing" bash -c '! "$0" supply "$1" --note "$(printf sk_%s_%s live 0123456789abcdefABCDEF0123)" && test "$(bd show "$1" --json | python3 -c "import json,sys; print(json.load(sys.stdin)[0][\"status\"])")" = open' "$K" "$key"
+check "kj-po8.3: supply resolves the gate, closes the input with the note, and unblocks the work behind it" bash -c '"$0" supply "$1" --note "in .env.local" >/dev/null && bd show "$1" --json | python3 -c "import json,sys; d=json.load(sys.stdin)[0]; assert d[\"status\"]==\"closed\" and \"in .env.local\" in d[\"close_reason\"] and d[\"metadata\"][\"supplied_at\"], d" && bd ready --json | grep -q "\"$2\""' "$K" "$key" "$real"
+check "kj-po8.3: supply refuses a bead that is not a factory:needs-user input" bash -c '! "$0" supply "$1"' "$K" "$real"
+printf '# Factory profile\n\n| Purpose | Command |\n|---|---|\n| Gate | `true` |\n\n## Git policy\n\n- Base branch: `main`\n- Push: never (no remote)\n- Integration: local merge into base\n- Merge: factory; method: merge.\n' > FACTORY.md
+git add FACTORY.md && git -c user.name=t -c user.email=t@example.test commit -qm profile && git branch "factory/$oep"
+ow=$(bd create "Drop the legacy column" -t decision --parent "$oep" -l factory:decision,factory:one-way --silent); bd gate create --blocks "$ow" --reason "one-way: drops a column" >/dev/null
+check "kj-po8.3: ship holds the epic branch while a one-way decision is open" bash -c '"$0" ship --branch "factory/$1" --no-gate --dry-run | grep -q "held: one-way decision $2" && ! "$0" ship --branch "factory/$1" --no-gate --dry-run | grep -q "would: merge"' "$K" "$oep" "$ow"
+check "kj-po8.3: release refuses a bead that is not a one-way hold" bash -c '! "$0" release "$1"' "$K" "$real"
+check "kj-po8.3: release lifts the hold: gate resolved, decision closed, the ship would merge" bash -c '"$0" release "$1" >/dev/null && bd show "$1" --json | python3 -c "import json,sys; d=json.load(sys.stdin)[0]; assert d[\"status\"]==\"closed\" and d[\"metadata\"][\"released_at\"], d" && test "$(bd gate list --json | python3 -c "import json,sys; print(len(json.load(sys.stdin)))")" = 1 && "$0" ship --branch "factory/$2" --no-gate --dry-run | grep -q "would: merge"' "$K" "$ow" "$oep"
+mkdir -p "$WORK/notifybin"; printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s/osascript.args"\n' "$WORK" > "$WORK/notifybin/osascript"; chmod +x "$WORK/notifybin/osascript"
+check "kj-po8.3: notify logs the title and message and shows them with osascript" bash -c 'PATH="$0:$PATH" KOUJOU_STATE="$1/nstate" "$2" notify "proj: needs you" "maps key — then: koujou supply ow-1" && grep -q "	proj: needs you	maps key — then: koujou supply ow-1$" "$1/nstate/notifications.log" && grep -q "proj: needs you|maps key" "$1/osascript.args"' "$WORK/notifybin" "$WORK" "$K"
+printf '#!/bin/bash\nexit 1\n' > "$WORK/notifybin/osascript"
+check "kj-po8.3: notify never fails the caller (osascript failing, state not writable)" bash -c 'PATH="$0:$PATH" KOUJOU_STATE="$1/nstate" "$2" notify "t" "m" && touch "$1/afile" && PATH="$0:$PATH" KOUJOU_STATE="$1/afile/x" "$2" notify "t" "m" && test "$(wc -l < "$1/nstate/notifications.log")" -eq 2' "$WORK/notifybin" "$WORK" "$K"
+
+echo "  koujou next (kj-po8.1)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/state-next"
+N="$WORK/next"; mkdir "$N" && cd "$N" && git init -q -b main && bd init --non-interactive --skip-agents --prefix nx >/dev/null 2>&1
+nx() { "$TESTS_DIR/../bin/koujou" next "$@" --json | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['step'], ' '.join(r['ready']), '|', ' '.join(r['blocked_by']), '|', r['detail'])"; }
+step() { nx "$@" | cut -d' ' -f1; }
+now() { date -u +%FT%TZ; }
+ne=$(bd create "next epic" -t epic -p 1 --silent)
+na=$(bd create "first" -t task --parent $ne --silent); nb=$(bd create "second" -t task --parent $ne --silent); bd dep add $nb $na >/dev/null
+check "kj-po8.1: an epic with no plan_approved_at is awaiting-approval" test "$(step $ne)" = awaiting-approval
+bd update $ne --set-metadata plan_approved_at=$(now) >/dev/null
+check "kj-po8.1: approved, its unblocked task makes a wave and only that task is ready" bash -c '[ "$(echo "$1" | cut -d"|" -f1)" = "wave $2 " ]' _ "$(nx $ne)" $na
+bd update $na --claim >/dev/null
+check "kj-po8.1: a task in flight with no live agent is offered again in the wave" bash -c '[ "$(echo "$1" | cut -d"|" -f1)" = "wave $2 " ]' _ "$(nx $ne)" $na
+"$K" spawned $na --role builder >/dev/null
+check "kj-po8.1: a task whose builder is live is not offered" bash -c 'echo "$1" | grep -q "^wave  |.*1 with a live agent"' _ "$(nx $ne)"
+"$K" reported $na --role builder >/dev/null; bd close $na -r done >/dev/null
+nbg=$(bd gate create --blocks $nb --reason "Waiting on the user: a key" 2>/dev/null | sed -n 's/.*Created gate \([^ ]*\).*/\1/p')
+check "kj-po8.1: every remaining task behind a gate is blocked, naming the gate" bash -c '[ -n "$2" ] && echo "$1" | grep -q "^blocked  | $2 |"' _ "$(nx $ne)" "$nbg"
+bd gate resolve $nbg >/dev/null 2>&1 || bd close $nbg >/dev/null
+bd update $nb --add-label factory:awaiting-merge >/dev/null
+check "kj-po8.1: every task landed (closed or awaiting merge) and no epic_reviewed_at is epic-review" test "$(step $ne)" = epic-review
+bd update $ne --set-metadata epic_reviewed_at=$(now) >/dev/null
+check "kj-po8.1: reviewed and never validated is validate" test "$(step $ne)" = validate
+"$K" spawned $ne --role validator >/dev/null; "$K" reported $ne --role validator --outcome fail >/dev/null
+nbug=$(bd create "validator found it" -t bug -p 1 --parent $ne --silent)
+check "kj-po8.1: an open fix-now bug after a validation round is fix, and asks for the triage record" bash -c 'echo "$1" | grep -q "^fix $2 |.*koujou converge .* --record"' _ "$(nx $ne)" $nbug
+"$K" converge $ne --record >/dev/null 2>&1
+check "kj-po8.1: once converge --record has stored the round, fix no longer asks for it" bash -c 'echo "$1" | grep "^fix $2 " | grep -vq "not recorded"' _ "$(nx $ne)" $nbug
+bd update $ne --set-metadata round_open=2,2,2 >/dev/null
+check "kj-po8.1: a fix loop whose open bugs have not come down in two rounds is blocked" bash -c 'echo "$1" | grep -q "^blocked .*not converging"' _ "$(nx $ne)"
+bd update $ne --set-metadata round_open=1 >/dev/null
+bd close $nbug -r fixed >/dev/null; bd update $ne --set-metadata validated_at=2000-01-01T00:00:00Z >/dev/null
+check "kj-po8.1: a fix that landed after the last validation is validate again" bash -c 'echo "$1" | grep -q "^validate .*after the last validation"' _ "$(nx $ne)"
+bd update $ne --set-metadata validated_at=2999-01-01T00:00:00Z >/dev/null
+check "kj-po8.1: validated and not shipped is ship" test "$(step $ne)" = ship
+bd update $ne --set-metadata pr_merged_at=$(now) >/dev/null
+check "kj-po8.1: shipped (pr_merged_at) with no retro_at is retro" test "$(step $ne)" = retro
+bd update $ne --set-metadata retro_at=$(now) >/dev/null
+check "kj-po8.1: shipped and retro_at is done" test "$(step $ne)" = done
+
+pe=$(bd create "parked epic" -t epic -p 2 --silent); pt=$(bd create "its task" -t task --parent $pe --silent)
+bd update $pe --set-metadata plan_approved_at=$(now) >/dev/null
+ph=$(python3 -c 'import hashlib,os,sys; print(hashlib.sha1(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:12])' "$(git rev-parse --show-toplevel)")
+mkdir -p "$KOUJOU_STATE/loop/$ph"; printf '{"%s": {"marker": "STOP", "arg": "over budget"}}' $pe > "$KOUJOU_STATE/loop/$ph/parked.json"
+check "kj-po8.1: an epic the loop parked (STOP) is parked, with the step underneath" bash -c 'echo "$1" | grep -q "^parked .*STOP over budget.*underneath: wave"' _ "$(nx $pe)"
+printf '{"%s": {"marker": "AWAITING-APPROVAL", "arg": "%s"}}' $pe $pe > "$KOUJOU_STATE/loop/$ph/parked.json"
+check "kj-po8.1: parked for approval and since approved, it is no longer parked" test "$(step $pe)" = wave
+rm "$KOUJOU_STATE/loop/$ph/parked.json"
+
+q0=$(bd create "urgent" -t epic -p 0 --silent); bd create "t" -t task --parent $q0 --silent >/dev/null; bd update $q0 --set-metadata plan_approved_at=$(now) >/dev/null
+qu=$(bd create "not approved" -t epic -p 0 --silent); bd create "t" -t task --parent $qu --silent >/dev/null
+check "kj-po8.1: --queue lists approved epics not done, in priority order, without the unapproved or the done" bash -c '[ "$("$0" next --queue --json | python3 -c "import json,sys; print(\" \".join(r[\"epic\"]+\":\"+r[\"step\"] for r in json.load(sys.stdin)))")" = "$1:wave $2:wave" ]' "$K" $q0 $pe
+check "kj-po8.1: --queue without --json prints one line per epic" bash -c '[ "$("$0" next --queue | grep -c "  wave  ")" = 2 ]' "$K"
+
+pr=$(bd create "Factory pass 7 (run record)" -t task -l factory:pass-7,factory:run --silent)
+p1=$(bd create "pass task" -t task -l factory:pass-7 --silent); p2=$(bd create "pass task behind it" -t task -l factory:pass-7 --silent); bd dep add $p2 $p1 >/dev/null
+check "kj-po8.1: a pass is awaiting-approval until its run record is approved" test "$(step --label factory:pass-7)" = awaiting-approval
+bd update $pr --set-metadata plan_approved_at=$(now) >/dev/null
+check "kj-po8.1: an approved pass makes a wave of its ready task, never its run record" bash -c '[ "$(echo "$1" | cut -d"|" -f1)" = "wave $2 " ]' _ "$(nx --label factory:pass-7)" $p1
+check "kj-po8.1: --queue lists the approved pass by its label" bash -c '"$0" next --queue --json | grep -q "\"epic\": \"factory:pass-7\""' "$K"
+check "kj-po8.1: --json is one object with exactly epic, step, detail, ready and blocked_by" bash -c '"$0" next "$1" --json | python3 -c "
+import json,sys
+r=json.load(sys.stdin)
+assert sorted(r)==[\"blocked_by\",\"detail\",\"epic\",\"ready\",\"step\"], r
+assert r[\"epic\"]==sys.argv[1] and isinstance(r[\"ready\"],list) and isinstance(r[\"blocked_by\"],list) and isinstance(r[\"detail\"],str)
+" "$1"' "$K" $ne
+check "kj-po8.1: next reads beads once, with bd export" bash -c 'd=$(mktemp -d); printf "#!/bin/bash\necho \"\$1\" >> %s/calls\nexec %s \"\$@\"\n" "$d" "$(command -v bd)" > "$d/bd"; chmod +x "$d/bd"; PATH="$d:$PATH" "$0" next "$1" --json >/dev/null; [ "$(cat "$d/calls")" = export ]' "$K" $ne
+check "kj-po8.1: an unknown epic is an error, a bare call a usage error" bash -c '! "$0" next nx-nope 2>/dev/null && "$0" next 2>&1 | grep -q "^usage"' "$K"
+unset KOUJOU_STATE
+echo "  koujou loop (kj-po8.2): the driver, with a fake claude"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
+LP="$WORK/loop"; FC="$WORK/fakeclaude"; mkdir -p "$LP" "$FC/bin" && cd "$LP" && git init -q -b main && bd init --non-interactive --skip-agents --prefix lp >/dev/null 2>&1
+python3 "$TESTS_DIR/../bin/koujou-allowlist.py" write >/dev/null  # the driver starts no pass without a valid allow-list (kj-po8.4)
+lep=$(bd create "loop epic" -t epic --silent); bd update "$lep" -s in_progress --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null
+bd create "a task of the loop epic" -t task --parent "$lep" --silent >/dev/null   # an approved epic with work, as koujou next needs
+# The fake claude plays $FC/<n>.json (its stdout) for its n-th call, after running $FC/<n>.sh and sleeping $FC/<n>.sleep
+# seconds (in a child, so a killed process group shows), and exits $FC/<n>.rc; it logs every call's arguments.
+cat > "$FC/bin/claude" <<'SH'
+#!/bin/bash
+F="$(dirname "$0")/.."; n=$(( $(cat "$F/count" 2>/dev/null || echo 0) + 1 )); echo $n > "$F/count"
+printf '%s\n' "$*" >> "$F/args"; test -e "$KOUJOU_STATE/awake.pid" && echo "$n" >> "$F/awake"
+[ -f "$F/$n.sh" ] && bash "$F/$n.sh"
+if [ -f "$F/$n.sleep" ]; then sleep "$(cat "$F/$n.sleep")" & echo $! > "$F/sleeper"; wait; fi
+cat "$F/$n.json" 2>/dev/null; exit "$(cat "$F/$n.rc" 2>/dev/null || echo 0)"
+SH
+printf '#!/bin/bash\necho "$*" >> "%s/gh.args"\n' "$FC" > "$FC/bin/gh"; printf '#!/bin/bash\nexec sleep 300\n' > "$FC/bin/caffeinate"
+chmod +x "$FC/bin/"*
+export KOUJOU_STATE="$WORK/loopstate" KOUJOU_CLAUDE="$FC/bin/claude" KOUJOU_LOOP_RETRY_SLEEP=0 KOUJOU_LOOP_RATE_SLEEP=0 KOUJOU_LOOP_NO_AWAKE=1
+mark() { printf '{"type":"result","subtype":"success","is_error":false,"result":"pass over","structured_output":{"marker":"%s","arg":"%s"%s}}' "$1" "$2" "${3:+,\"wait\":$3}"; }
+textmark() { printf '{"type":"result","is_error":false,"result":"done. {\\"marker\\": \\"%s\\", \\"arg\\": \\"%s\\"}"}' "$1" "$2"; }  # in a function: bash 3.2 brace-expands it inside "$(...)"
+script() { # script <marker json or ''>...: one result per call, from a clean slate
+  rm -rf "$FC"/[0-9]* "$FC/count" "$FC/args" "$FC/sleeper" "$FC/gh.args" "$FC/awake" "$KOUJOU_STATE/loop"; local n=0 r
+  for r in "$@"; do n=$((n+1)); printf '%s' "$r" > "$FC/$n.json"; done; }
+loopd() { echo "$KOUJOU_STATE"/loop/*; }
+calls() { cat "$FC/count" 2>/dev/null || echo 0; }
+runloop() { PATH="$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$lep" --foreground "$@" > "$WORK/loop.out" 2>&1; echo $? > "$WORK/loop.rc"; }
+logok() { python3 - "$(loopd)/log" "$@" <<'PY'
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1])]
+want = sys.argv[2:]
+assert [f"{l['marker'] or '-'}:{l['result']}" for l in lines] == want, lines
+assert all({"time", "epic", "marker", "arg", "duration_s", "result"} <= set(l) for l in lines), lines
+PY
+}
+
+script "$(mark CONTINUE "$lep")" "$(mark DONE "$lep")"; runloop
+check "kj-po8.2: CONTINUE runs the next pass at once, DONE ends the epic, one log line each" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 0 ] && '"$(declare -f logok loopd)"'; logok CONTINUE:continue DONE:done' "$FC" "$WORK/loop.rc"
+check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
+check "kj-po8.5: the --json-schema a pass gets has no \$schema line (claude rejects the 2020-12 meta-schema)" bash -c '! head -1 "$0/args" | grep -q "json-schema.org"' "$FC"
+check "kj-po8.5: a pass may write in the task worktrees: an absolute Edit rule for <repo>/../.factory-worktrees/<repo-name>" bash -c 'grep -q -- "--allowedTools Edit(/$1/.factory-worktrees/loop/\*\*)" "$0/args"' "$FC" "$(cd "$LP/.." && pwd -P)"
+check "kj-po8.2: DONE notifies" grep -q "$lep done" "$KOUJOU_STATE/notifications.log"
+check "kj-po8.2: the marker schema is valid JSON naming every marker" python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["properties"]["marker"]["enum"]==["CONTINUE","WAIT","AWAITING-APPROVAL","BLOCKED","DONE","STOP"] and s["properties"]["wait"]["properties"]["kind"]["enum"]==["ci","deploy","time"]' "$TESTS_DIR/../skills/factory-run/marker.schema.json"
+
+script "$(mark WAIT "$lep" '{"kind":"ci","id":"4242"}')" "$(mark WAIT "$lep" '{"kind":"time","id":"2020-01-01T00:00:00Z"}')" "$(textmark DONE "$lep")"; runloop
+check "kj-po8.2: WAIT ci watches the run with gh, WAIT time sleeps until then, then the next pass" bash -c 'grep -qx "run watch 4242" "$0/gh.args" && [ "$(cat "$0/count")" = 3 ] && '"$(declare -f logok loopd)"'; logok WAIT:wait WAIT:wait DONE:done' "$FC"
+check "kj-po8.2: a marker in the result text is read when there is no structured output" bash -c 'tail -1 "$(echo "$0"/loop/*)/log" | grep -q "\"marker\": \"DONE\""' "$KOUJOU_STATE"
+
+for m in AWAITING-APPROVAL BLOCKED STOP; do
+  script "$(mark "$m" "why-$m")" "$(mark DONE "$lep")"; runloop
+  check "kj-po8.2: $m parks the epic, notifies and runs no more passes on it" bash -c '[ "$(cat "$0/count")" = 1 ] && python3 -c "import json,sys; p=json.load(open(sys.argv[1]))[sys.argv[2]]; assert p[\"marker\"]==sys.argv[3] and p[\"arg\"]==\"why-\"+sys.argv[3] and p[\"at\"] and p[\"why\"]==sys.argv[3]+\" why-\"+sys.argv[3], p" "$(echo "$2"/loop/*)/parked.json" "$3" "$1" && grep -q "parked.*why-$1" "$2/notifications.log"' "$FC" "$m" "$KOUJOU_STATE" "$lep"
+done
+"$K" loop status > "$WORK/loop.status" 2>&1
+check "kj-po8.2: status says not running, the epic and step, the last markers and what is parked and why" bash -c 'grep -q "^loop: not running" "$0" && grep -q "^epic: $1" "$0" && grep -q "STOP  why-STOP  -> parked" "$0" && grep -A1 "^parked:" "$0" | grep -q "$1: STOP why-STOP"' "$WORK/loop.status" "$lep"
+"$K" loop log > "$WORK/loop.log" 2>&1
+check "kj-po8.2: log prints the loop log, one JSON line per pass" bash -c '[ "$(wc -l < "$0")" -eq 1 ] && python3 -c "import json,sys; [json.loads(l) for l in open(sys.argv[1])]" "$0"' "$WORK/loop.log"
+
+script "not json" ""; runloop
+check "kj-po8.2: a pass with no marker is retried once, then the epic is parked (exit 1), not retried forever" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 1 ] && grep -q "two passes failed" "$(echo "$2"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok -:retry -:parked' "$FC" "$WORK/loop.rc" "$KOUJOU_STATE"
+script "" "$(mark DONE "$lep")"; runloop
+check "kj-po8.2: one failed pass then a good one goes on, nothing parked" bash -c '[ "$(cat "$0/count")" = 2 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok -:retry DONE:done' "$FC" "$KOUJOU_STATE"
+
+script "" "$(mark DONE "$lep")"; echo 30 > "$FC/1.sleep"; s0=$SECONDS
+KOUJOU_LOOP_PASS_SECONDS=1 runloop; took=$((SECONDS - s0))
+check "kj-po8.2: a pass over its timer is killed with its process group, counted as a failure, and retried" bash -c '[ "$1" -lt 20 ] && ! kill -0 "$(cat "$0/sleeper")" 2>/dev/null && grep -q "timed out" "$(echo "$2"/loop/*)/log" && '"$(declare -f logok loopd)"'; logok -:retry DONE:done' "$FC" "$took" "$KOUJOU_STATE"
+
+script '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 rate limit exceeded"}' '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1700000000"}' "$(mark DONE "$lep")"
+echo 1 > "$FC/1.rc"; runloop --max-passes 1
+check "kj-po8.2: a rate limit or usage cap sleeps and retries, not counted as a pass or a failure" bash -c '[ "$(cat "$0/count")" = 3 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && grep -q "\"counted\": false" "$(echo "$1"/loop/*)/log" && '"$(declare -f logok loopd)"'; logok -:rate-limited -:rate-limited DONE:done' "$FC" "$KOUJOU_STATE"
+
+script "" "" "$(mark DONE "$lep")"; echo 5 > "$FC/1.sleep"; echo 5 > "$FC/2.sleep"
+KOUJOU_LOOP_PASS_SECONDS=1 KOUJOU_LOOP_FAKE_GAP=900 runloop --max-passes 1
+check "kj-po8.2: a timeout the machine slept through (wall clock far ahead of monotonic) is retried, not counted" bash -c '[ "$(cat "$0/count")" = 3 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok "-:retry (slept)" "-:retry (slept)" DONE:done' "$FC" "$KOUJOU_STATE"
+
+script "$(mark CONTINUE a)" "$(mark CONTINUE b)" "$(mark CONTINUE c)" "$(mark CONTINUE d)"; runloop --max-passes 2
+check "kj-po8.2: --max-passes stops the loop after that many passes" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 0 ]' "$FC" "$WORK/loop.rc"
+
+# --factory: a test points each pass at another koujou checkout's skills, workers and CLI, not the ones in ~/.claude
+OF="$WORK/otherfactory"; mkdir -p "$OF/skills/factory-run" "$OF/bin" && touch "$OF/skills/factory-run/SKILL.md" && printf '#!/bin/bash\n' > "$OF/bin/koujou" && chmod +x "$OF/bin/koujou"
+script "$(mark DONE "$lep")"; printf 'command -v koujou > "%s/koujou.path"\n' "$FC" > "$FC/1.sh"; runloop --factory "$OF"
+check "kj-po8.5: --factory makes the pass read that checkout's factory-run, workers and CLI (prompt, --add-dir, PATH)" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p Read and follow $1/skills/factory-run/SKILL.md with arguments: $2 --headless."*"$1/agents"* ]] && [[ "$l" == *"--permission-mode dontAsk "*" --add-dir $1"* ]] && [ "$(cat "$0/koujou.path")" = "$1/bin/koujou" ]' "$FC" "$(cd "$OF" && pwd -P)" "$lep"
+script "$(mark DONE "$lep")"; KOUJOU_FACTORY="$WORK/nofactory" runloop
+check "kj-po8.5: KOUJOU_FACTORY naming a directory that is not a koujou checkout runs no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && [ "$(cat "$1")" != 0 ] && grep -q "not a koujou checkout" "$2"' "$FC" "$WORK/loop.rc" "$WORK/loop.out"
+
+# orphans: an agent a dead pass left live is ended as lost; one started before the pass (a chat's) is left alone
+old=$(bd create "chat's builder" -t task --parent "$lep" --silent); gone=$(bd create "dead pass's builder" -t task --parent "$lep" --silent)
+own=$(bd create "this pass's builder" -t task --parent "$lep" --silent)
+bd update "$old" --set-metadata agent_live=builder@$(date -u -v-2H +%FT%TZ 2>/dev/null || date -u -d '-2 hours' +%FT%TZ) >/dev/null
+bd update "$gone" --set-metadata agent_live=builder@$(date -u -v-5M +%FT%TZ 2>/dev/null || date -u -d '-5 minutes' +%FT%TZ) >/dev/null
+script "" "$(mark DONE "$lep")"; echo 1 > "$FC/1.rc"; printf '"%s" spawned %s --role builder >/dev/null\n' "$K" "$own" > "$FC/1.sh"
+"$K" loop status >/dev/null 2>&1; dead=$(bash -c 'echo $$'); sleep 0.1
+printf '{"pid": %s, "epic": "%s", "started": "%s"}' "$dead" "$lep" "$(date -u -v-10M +%FT%TZ 2>/dev/null || date -u -d '-10 minutes' +%FT%TZ)" > "$(loopd)/pass.json"
+runloop
+outcome() { bd show "$1" --json | python3 -c 'import json,sys; m=json.load(sys.stdin)[0].get("metadata") or {}; print((m.get("agent_live") or "-") + " " + ",".join(e["outcome"] for e in json.loads(m.get("agent_log") or "[]")))'; }
+check "kj-po8.2: an agent left live by a pass that is gone (pid recorded) ends with outcome lost" bash -c '[ "$('"$(declare -f outcome)"'; outcome "$0")" = "- lost" ]' "$gone"
+check "kj-po8.2: an agent left live by a pass that died mid-run ends with outcome lost, and the loop went on" bash -c '[ "$('"$(declare -f outcome)"'; outcome "$0")" = "- lost" ] && [ "$(cat "$1/count")" = 2 ]' "$own" "$FC"
+check "kj-po8.2: an agent started before the pass (a chat's) is left live, while the pass's are ended" bash -c '[[ "$('"$(declare -f outcome)"'; outcome "$0")" == builder@*" " ]] && [ "$('"$(declare -f outcome)"'; outcome "$1")" = "- lost" ]' "$old" "$gone"
+check "kj-po8.2: reported --outcome lost is accepted" bash -c '"$0" reported "$1" --role builder --outcome lost >/dev/null && bd show "$1" --json | grep -q "lost"' "$K" "$old"
+
+script "$(mark DONE "$lep")"; "$K" loop status >/dev/null 2>&1; touch "$(loopd)/STOP"; runloop
+check "kj-po8.2: a STOP file stops the loop before any pass, and is cleared" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && test ! -e "$(echo "$1"/loop/*)/STOP" && grep -q "\"result\": \"stopped\"" "$(echo "$1"/loop/*)/log"' "$FC" "$KOUJOU_STATE"
+script "$(mark CONTINUE "$lep")" "$(mark DONE "$lep")"; printf 'for d in "%s"/loop/*; do touch "$d/STOP"; done\n' "$KOUJOU_STATE" > "$FC/1.sh"; runloop
+check "kj-po8.2: a STOP file written during a pass stops the loop after that pass" bash -c '[ "$(cat "$0/count")" = 1 ]' "$FC"
+
+# one loop per project: a second start is refused while the first runs; stop --now kills it and its pass
+script "$(mark DONE "$lep")"; echo 30 > "$FC/1.sleep"
+(PATH="$FC/bin:$PATH" KOUJOU_LOOP_NO_AWAKE= KOUJOU_AWAKE_HOURS=1 timeout 60 "$K" loop start --epic "$lep" --foreground > "$WORK/loop1.out" 2>&1 &)
+for _ in $(seq 50); do [ -s "$FC/sleeper" ] && break; sleep 0.2; done
+"$K" loop status > "$WORK/loop.status" 2>&1; "$K" loop start --epic "$lep" --foreground > "$WORK/loop2.out" 2>&1; echo $? > "$WORK/loop2.rc"
+check "kj-po8.2: the lock refuses a second loop on the same project" bash -c '[ "$(cat "$0")" = 1 ] && grep -q "already running" "$1"' "$WORK/loop2.rc" "$WORK/loop2.out"
+check "kj-po8.2: the lock is a file of JSON naming the loop's pid and project (koujou update reads it)" python3 -c 'import json,os,sys; l=json.load(open(sys.argv[1])); os.kill(l["pid"], 0); assert os.path.realpath(l["project"]) == os.path.realpath(sys.argv[2])' "$(loopd)/lock" "$LP"
+check "kj-po8.2: status shows a running loop, its epic and its pass" bash -c 'grep -q "^loop: running (pid" "$0" && grep -q "^epic: $1" "$0" && grep -q "^pass: pid" "$0"' "$WORK/loop.status" "$lep"
+check "kj-po8.2: the machine is kept awake while the loop runs (koujou awake)" test -s "$FC/awake"
+lpid=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$(loopd)/lock"); "$K" loop stop --now >/dev/null 2>&1
+for _ in $(seq 50); do kill -0 "$lpid" 2>/dev/null || break; sleep 0.2; done
+check "kj-po8.2: stop --now ends the loop, kills its pass, releases the lock and the keep-awake" bash -c '[ -n "$0" ] && ! kill -0 "$0" 2>/dev/null && ! kill -0 "$(cat "$1/sleeper")" 2>/dev/null && test ! -e "$(echo "$2"/loop/*)/lock" && test ! -e "$(echo "$2"/loop/*)/STOP" && test ! -e "$2/awake.pid"' "$lpid" "$FC" "$KOUJOU_STATE"
+script "$(mark DONE "$lep")"; "$K" loop status >/dev/null 2>&1; printf '{"pid": %s}' "$dead" > "$(loopd)/lock"; runloop
+check "kj-po8.2: a stale lock (its loop is gone) is recovered" bash -c '[ "$(cat "$0/count")" = 1 ] && grep -q "stale lock" "$1"' "$FC" "$WORK/loop.out"
+
+# the queue, with a fake koujou next: a parked epic is passed over for the next one, and the loop ends when none is left
+printf '#!/bin/bash\ncat "%s/next.json"\n' "$FC" > "$FC/bin/next"; chmod +x "$FC/bin/next"
+script "$(mark AWAITING-APPROVAL qa)" "$(mark DONE qb)"
+printf '[{"epic":"qa","step":"wave"},{"epic":"qb","step":"wave"}]' > "$FC/next.json"
+printf 'printf %s > "%s/next.json"\n' "'[{\"epic\":\"qa\",\"step\":\"awaiting-approval\"},{\"epic\":\"qb\",\"step\":\"wave\"}]'" "$FC" > "$FC/1.sh"
+printf 'printf %s > "%s/next.json"\n' "'[{\"epic\":\"qa\",\"step\":\"awaiting-approval\"},{\"epic\":\"qb\",\"step\":\"done\"}]'" "$FC" > "$FC/2.sh"
+(PATH="$FC/bin:$PATH" KOUJOU_NEXT="$FC/bin/next" timeout 60 "$K" loop start --queue --foreground > "$WORK/loop.out" 2>&1)
+check "kj-po8.2: --queue parks an epic awaiting approval, takes the next queued one, and stops when nothing is left" bash -c '[ "$(cat "$0/count")" = 2 ] && sed -n 2p "$0/args" | grep -q "^-p /factory-run qb --headless" && grep -q "nothing approved" "$1"' "$FC" "$WORK/loop.out"
+
+# daily cap: pause with a notification instead of running another pass
+script "$(mark DONE "$lep")"; runloop; rm -f "$FC/count"
+(sleep 2; touch "$(loopd)/STOP") & KOUJOU_LOOP_DAILY_PASSES=1 KOUJOU_LOOP_PAUSE_SECONDS=1 runloop; wait
+check "kj-po8.2: the daily cap pauses the loop with a notification, running no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && grep -q "daily cap reached" "$1/notifications.log"' "$FC" "$KOUJOU_STATE"
+unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE
+
+
+echo "  fixes from the second real loop run"
+K="$TESTS_DIR/../bin/koujou"; export KOUJOU_STATE="$WORK/loopstate"   # never the real ~/.koujou
+check "run2: stamp sets each key to the current UTC time" bash -c 'cd "$1" && i=$(bd create stamped -t task --silent) && "$0" stamp "$i" built_at merged_at >/dev/null && bd show "$i" --json | python3 -c "import json,sys,re; m=json.load(sys.stdin)[0][\"metadata\"]; assert m[\"built_at\"]==m[\"merged_at\"] and re.match(r\"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$\", m[\"built_at\"]), m"' "$K" "$LP"
+check "run2: stamp refuses something that is not a metadata key" bash -c 'cd "$1" && ! "$0" stamp x "built_at=1" >/dev/null 2>&1' "$K" "$LP"
+cd "$LP"; tt=$(bd create "built during a pass" -t task --parent "$lep" --silent)
+"$K" spawned "$tt" --role builder --for "build" >/dev/null
+script "$(printf '{"type":"result","is_error":false,"total_cost_usd":1.234,"result":"x","structured_output":{"marker":"DONE","arg":"%s"}}' "$lep")"
+printf 'cd "%s" && bd update "%s" --set-metadata built_at=$(date -u -v+2S +%%FT%%TZ 2>/dev/null || date -u -d "+2 seconds" +%%FT%%TZ) >/dev/null' "$LP" "$tt" > "$FC/1.sh"
+runloop
+check "run2: after each pass the driver logs an agent its stage stamp ended and takes it off agent_live" bash -c 'bd show "$0" --json | python3 -c "import json,sys; m=json.load(sys.stdin)[0][\"metadata\"]; assert not m.get(\"agent_live\") and \"builder\" in m.get(\"agent_log\",\"\"), m"' "$tt"
+check "run2: the loop log carries each pass's cost, and every pass's JSON is kept" bash -c 'grep -q "\"cost_usd\": 1.23" "$0/log" && test "$(ls "$0/passes" | wc -l | tr -d " ")" -ge 1' "$(loopd)"
+check "run2: the allow-list allows env VAR=… commands" python3 -c 'import sys,importlib.util as u; s=u.spec_from_file_location("al", sys.argv[1]); m=u.module_from_spec(s); s.loader.exec_module(m); assert "Bash(env *)" in m.BASE' "$TESTS_DIR/../bin/koujou-allowlist.py"
+echo "  fixes from the first real loop run (kj-po8.5)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
+FR="$WORK/firstrun"; mkdir "$FR" && cd "$FR" && git init -q -b main && bd init --non-interactive --skip-agents --prefix fr >/dev/null 2>&1
+git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m base
+fe=$(bd create "an epic with decisions" -t epic --silent); ft=$(bd create "a task" -t task --parent "$fe" --silent)
+bd update "$ft" --set-metadata accept='true # fr-task' >/dev/null
+fd=$(bd create "a recorded decision" -t decision --parent "$fe" -l factory:decision --silent); bd close "$fd" -r recorded >/dev/null
+check "kj-po8.5: accept --parent skips recorded decisions (no 'none' line for them)" bash -c 'o=$("$0" accept --parent "$1" 2>&1); ! echo "$o" | grep -q "none  $2"' "$K" "$fe" "$fd"
+check "kj-po8.5: budget does not count decisions as planned tasks" bash -c '"$0" budget "$1" | grep -q "(1 planned tasks)"' "$K" "$fe"
+check "kj-po8.5: accept --help prints the usage instead of a traceback" bash -c '"$0" accept --help 2>&1 | grep -q "^koujou accept" && ! "$0" accept --help 2>&1 | grep -q Traceback' "$K"
+git worktree add -q -b "factory/$fe" "$WORK/firstrun-epic" && mkdir -p "$WORK/firstrun-epic/docs/factory/x" && printf -- '---\nstatus: draft\n---\n# R\n' > "$WORK/firstrun-epic/docs/factory/x/requirements.md" && git -C "$WORK/firstrun-epic" add -A && git -C "$WORK/firstrun-epic" -c user.name=t -c user.email=t@example.test commit -qm plan
+bd update "$fe" --spec-id docs/factory/x/requirements.md >/dev/null 2>&1 || bd update "$fe" --set-metadata spec_id=docs/factory/x/requirements.md >/dev/null
+check "kj-po8.5: approve finds the plan package on the epic branch's worktree and commits the approval there" bash -c 'git -c user.name=t -c user.email=t@example.test -C "$2" config user.name t; "$0" approve "$1" >/dev/null 2>&1; grep -q "^status: approved" "$2/docs/factory/x/requirements.md" && git -C "$2" log -1 --format=%s | grep -q "Plan approved"' "$K" "$fe" "$WORK/firstrun-epic"
+printf '# P\n\n| Purpose | Command |\n|---|---|\n| Gate | `PORT=3000 npm start && npm test` |\n' > FACTORY.md
+check "kj-po8.5: the allow-list allows each profile command's program (npm *) and validators' curl, without dead worktree rules" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import importlib.util as u; s=u.spec_from_file_location("al", sys.argv[1]+"/koujou-allowlist.py"); m=u.module_from_spec(s); s.loader.exec_module(m); r=m.BASE+m.profile_commands(); assert "Bash(npm *)" in r and "Bash(curl *)" in r and not any("../" in x for x in r), r' "$TESTS_DIR/../bin"
+
 finish

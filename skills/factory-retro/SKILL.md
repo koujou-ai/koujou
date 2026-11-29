@@ -67,7 +67,10 @@ Write changes the way the rest of the factory is written:
   ```
 
   The expected effect is what the next retro checks. A change whose effect never shows up gets reverted.
-- **Risky changes** — anything that loosens a gate, removes a human approval, widens what agents may do without asking, or rewrites a worker's role — are proposed to the user with the evidence, not applied.
+<!-- protected: self-improvement -->
+- **Risky changes** — anything that loosens a gate, removes a human approval, widens what agents may do without asking, or rewrites a worker's role — are proposed to the user with the evidence, not applied. The author's label does not decide: before shipping, run `scripts/loosening-check.sh origin/main HEAD` in the worktree. A change it flags (a protected section touched, fewer `koujou spawned` lines, a limit lowered) goes to the owner as a proposal: its pull request left open with the evidence, and koujou notify. Everything else ships with `koujou ship` and merges when green.
+- **No net growth.** `tests/run.sh static` prints the skills' word count; a retro may not raise it without removing as much, and never raises `tests/static/words.baseline`.
+<!-- /protected -->
 
 ## 5. Check earlier changes
 

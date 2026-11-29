@@ -25,16 +25,20 @@ Agents: use subagent types `factory-builder`, `factory-reviewer`, `factory-teste
 
 The factory exists to save the user time: take the requirements once, then build, test and ship without stopping, at least as fast as the user would by hand. Every agent costs minutes of start-up and a context rebuilt from nothing, so the loop spends agents only where an independent eye catches what the builder cannot. On shukka v1 the loop gave every task its own builder, reviewer, re-reviews and a separate tester: 135 agents over 61 hours. The next epic, run lean by judgement, took 3.5 hours with 10. Lean is now the rule, not the judgement:
 
+<!-- protected: reviewer, budgets -->
 - **At most `max_parallel_builders` builders (default 3)**, each holding a coherent slice; the plan makes fewer, larger tasks.
 - **The orchestrator checks each task, not a reviewer.** When a builder reports `done`, you run `koujou accept <task>` and the gate in its worktree yourself and read the diff against the criteria. That is the check that closes the task. Spawn a per-task `factory-reviewer` only when the task is labelled `security` or `review`, or when the diff leaves you in real doubt (it changes behaviour the criteria do not pin, or the tests look hollow). Its first review may be folded into the epic review (step 1h) instead, landing on your own check, when the task lands last, or when no task still building depends on it or touches its files and its criteria name the entry points it must hold through; at most one folded security first review per epic review, so its lens is not lost in a crowd. Otherwise it gets its reviewer: on Orbitary pass 1 orb-9tq's own review found three bypasses of the fix it was meant to make, and code built on an unreviewed base spreads a hole to its siblings. On koujou-ui the folded review still found the epic's one security defect.
 - **One independent review of the whole epic**, after the last landing and before validation (step 1h): one reviewer, the full epic diff, every task's criteria. Its blocking findings are fixed in one batch.
 - **No separate tester** unless the plan has a `qa` task (lane L with a UI the builders cannot test from inside their slice). Otherwise each task's builder writes its acceptance tests, named with the task id, as it already must.
 - **A budget, enforced.** At preflight, `koujou budget <epic>` prints the run's budget of agents and time; tell the user it in the start message. Every `koujou spawned` checks it and exits 3 when the run is over it: stop spawning, tell the user what is taking the time and what is left, and go on only when they raise it.
 - **Small fixes you make yourself** (see *Small fixes go small*).
+<!-- /protected -->
 
 No security review runs in this loop. The user asks for one when they want it (`factory-security-review`, on the epic branch, a task or the pull request); its findings come back as beads, and a fix the user wants now enters this loop as an ordinary task. On shukka v1 the in-loop security review took most of an 18-hour run (untimed agents building live proofs for 12–16 hours, then a second serial loop of fixes and re-checks), and the user took it out.
 
+<!-- protected: budgets -->
 **Time boxes.** Every agent's brief carries one: a builder 60 minutes, a per-task reviewer 30, the epic review 45, the validator 60. Past it, a reviewer reports what it has verified and marks the rest unverified rather than building a bigger proof; a builder reports `blocked` with what it tried. An agent well past its box is checked and stopped (*A worker that has gone quiet*); waiting on a silent agent is the costliest thing the orchestrator can do.
+<!-- /protected -->
 
 ## What a run works on
 
@@ -55,7 +59,7 @@ Stop and tell the user if any of these fails; a run started on a bad footing was
 - Nothing that shipped is still open (see *Resuming*: merged `factory:awaiting-merge` sets are closed first).
 - Prerequisites are settled: every row in the `## Prerequisites` table (in the requirements, or in a pass's `intake.md`) is `provided` (and verified), or sits behind a `factory:needs-user` gate, or is marked for the next pass. If you can see a need the table missed (the tasks mention a service nobody has credentials for), ask the user now, in one batch, before any agent starts.
 
-Record the start: `bd update <epic> --claim --set-metadata validate_rounds=0 --set-metadata claimed_at=$(date -u +%FT%TZ)`, then `koujou budget <epic>` and put its line in the message telling the user the run has started.
+Record the start: `bd update <epic> --claim --set-metadata validate_rounds=0 --set-metadata claimed_at=$(date -u +%FT%TZ) --set-metadata koujou_commit=$(git -C "$(readlink ~/.claude/skills/factory)" rev-parse HEAD)` (the factory commit the epic runs on: `koujou update` waits until it is done), then `koujou budget <epic>` and put its line in the message telling the user the run has started.
 
 Start the board, `koujou board start`, and give the user its link (http://127.0.0.1:8787) in the message that says the run has started: a live page of every project's epics and tasks (done, in flight, held, landed), live agents and what waits on them, so they never have to ask where things stand.
 
@@ -74,8 +78,13 @@ bd update <task> --set-metadata merged_at=$(now)       # it landed on the epic b
 koujou spawned <task> --role builder --for "<brief>"   # each agent you spawn for it (--role builder|reviewer|tester); exit 3 = over budget
 koujou spawned <epic> --role validator --for "<brief>" # each agent no single task owns (--role epic-review|validator|scout)
 koujou reported <id> --role <role> --outcome <o>       # when that agent reports (done|blocked|fail|pass); built_at/reviewed_at/validated_at do it for you
+bd update <epic> --set-metadata epic_reviewed_at=$(now) # the epic review (1h) has reported; its findings are fixed or filed
+koujou converge <epic> --record                        # after each triage: the round (round_open, validate_rounds)
 bd update <epic> --set-metadata validated_at=$(now)    # the last validation passed
+bd update <epic> --set-metadata retro_at=$(now)        # factory-retro has run for it (6)
 ```
+
+`koujou next <epic>` reads these stamps, with `plan_approved_at` and factory-ship's `pr_merged_at`/`shipped_at`, to say what the epic needs next; a stamp left out makes it offer that step again.
 
 Count with `koujou spawned` before every spawn, never by setting the number. Continuing an agent (SendMessage to a builder you send back, even after it reported) is not a new run: mark it live again with `koujou spawned <task> --role <role> --resumed`, which does not count it and keeps its last brief unless you give a new `--for`. Starting a fresh one in its place is a run. When it exits 3, the agent you were about to start waits for the user's answer; it is already counted, so don't count it again when they raise the budget: on the second real project the count was kept by hand and was wrong by a third, because the epic-level agents were never written anywhere, and the budget in `koujou converge` reads the same numbers. `koujou times <epic-id>` (or `koujou times --label factory:pass-<n>`) prints the result per task and in total. Put its output in the report.
 
@@ -104,8 +113,10 @@ The epic's QA task (label `qa`) is part of the first wave: it goes to a `factory
 
 - `blocked` → see *Stuck* below.
 - `needs_user` is not empty → see *Waiting on the user* below. This can accompany `done`: the builder finished against a stand-in.
+<!-- protected: gate, reviewer -->
 - `done` → stamp `built_at`, then **check it yourself**: in its worktree run `koujou accept <task>` (it must name the task's tests and pass), `koujou accept --red <task> --base factory/<epic>` (the same tests must fail with the task's code taken back: a test that passes either way tests nothing, which is what a per-task reviewer used to catch), and the gate, and read `git diff factory/<epic>...HEAD` against each acceptance criterion. Every criterion met with a real test and the gate green → stamp `reviewed_at` and put it in the merge queue. A criterion not met, or a test that would pass without the change → send it back with what is missing (a fix attempt, as under *e*). File the builder's `discovered` items as beads.
 - `done` on a task labelled `security` or `review`, or one whose diff left you in doubt → also spawn a `factory-reviewer` for that task (`koujou spawned <task> --role reviewer --for "<brief>"`) with: task id, worktree path, branch, the diff command `git diff factory/<epic>...HEAD` (three dots, so it compares from where the branch was cut even after the epic branch has moved on), path to `FACTORY.md` and the requirements file. Give it the code, not the builder's report; it should form its own view. Every reviewer gets a scratch folder of its own in the brief, as builders do, and is told not to use any shared temp directory (two reviewers sharing the session's scratch directory overwrote each other's copy of the app mid-review). Add one line per sibling task in the same epic or pass (id and title): a defect one task is fixing in one place is often being introduced afresh by another (on the lab's pass 1, one task fixed a double-click that created two links while another added a Delete button with the same flaw, which only the validator caught). One exception to giving it only the code: if the builder rebased over landed siblings and resolved conflicts, name the conflicted files and the sibling tasks, so the reviewer also checks that the siblings' behaviour and tests survived there.
+<!-- /protected -->
 
 **e. On a reviewer's verdict** (tasks that had one).
 
@@ -140,7 +151,9 @@ Closing unblocks dependents, which form the next wave. If the project pushes the
 
 When the tracker is shared with people and the work only becomes real for them once the user merges the branch (the profile's integration is a pull request the user merges), don't close issues that are not on the base branch yet. Leave each in progress with the label `factory:awaiting-merge` and notes saying what was built and reviewed; tell the user to close them on merge. Make beads writes with `--sandbox` so nothing reaches the team's tracker until the user pushes it. Within the run, treat `factory:awaiting-merge` as done when deciding what is ready. `bd ready` cannot see that: a task left in progress still blocks its dependents there, and it shows nothing after the first wave. Use `koujou ready <epic>` (or `--label factory:pass-<n>`) wherever this skill says `bd ready`: it counts a task as finished when it is closed or carries the label. `koujou converge` reads the label the same way. And `git branch -d` refuses a task branch in this set-up, because it is merged into the epic branch, not into the checkout's own branch: check with `git merge-base --is-ancestor factory-task/<task> factory/<epic>`, then `git branch -D`.
 
-**h. One review of the assembled branch.** When the waves run dry, spawn one `factory-reviewer` (time box 45 minutes; `koujou spawned <epic> --role epic-review --for "<brief>"`) on the whole epic: `git diff <base>...factory/<epic>`, the requirements, every task's id and criteria, `FACTORY.md`, a scratch folder of its own. It looks for what per-task checks miss: two tasks that disagree, a criterion nobody tested for real, an obvious defect for users. Fix its blocking findings in one batch (one builder, or yourself if small), check the fix as in *d*, and go on; its other findings become beads. Do not send the branch back for a second full review: a re-check covers only the findings. This review runs once per epic: fix rounds after validation get your check (*d*) only, and a resumed epic that has had it does not repeat it.
+<!-- protected: reviewer -->
+**h. One review of the assembled branch.** When the waves run dry, spawn one `factory-reviewer` (time box 45 minutes; `koujou spawned <epic> --role epic-review --for "<brief>"`) on the whole epic: `git diff <base>...factory/<epic>`, the requirements, every task's id and criteria, the epic's decision beads (`bd list --parent <epic> --label factory:decision --all`), `FACTORY.md`, a scratch folder of its own. It looks for what per-task checks miss: two tasks that disagree, a criterion nobody tested for real, an obvious defect for users. A decision it finds one-way but recorded as reversible (or not recorded at all) is reopened as one-way with its gate. Fix its blocking findings in one batch (one builder, or yourself if small), check the fix as in *d*, and go on; its other findings become beads. Do not send the branch back for a second full review: a re-check covers only the findings. This review runs once per epic: fix rounds after validation get your check (*d*) only, and a resumed epic that has had it does not repeat it.
+<!-- /protected -->
 
 ### Small fixes go small
 
@@ -166,11 +179,13 @@ bd unclaim <task>
 
 Leave its worktree in place for inspection. Carry on with every task that does not depend on it. Tell the user about stuck tasks when the waves run dry, or at once if nothing else can proceed.
 
+<!-- protected: one-way -->
 ### Waiting on the user
 
-When a worker reports something only the user can provide, follow `blockers.md`: record it as a `factory:needs-user` bead with a gate that blocks exactly the work needing it, add it to the requirements' prerequisite table, and keep the factory running on everything else. If the worker built against a stand-in, its task can still be reviewed and merged; create a thin follow-up task for the real integration and put that behind the gate.
+Only a blocker waits for the user: an input the factory cannot produce (`blockers.md`). When a worker reports one, record it as a `factory:needs-user` bead with a gate that blocks exactly the work needing it, add it to the requirements' prerequisite table, notify the user at once with what to run (`koujou notify`, then `koujou supply <bead>`), and keep the factory running on everything else. If the worker built against a stand-in, its task can still be reviewed and merged; create a thin follow-up task for the real integration and put that behind the gate. When the gate resolves, the blocked work returns to `bd ready`. Whatever is still gated when the epic is otherwise finished moves out as `factory:deferred` and is listed in the report under "Waiting on you".
 
-Interrupt the user at once only when the need is on the critical path. A need that will block the merge is raised at the next wave boundary, while building continues, never saved for the report. Otherwise collect needs and raise them together at the next natural stop: when the waves run dry, before deploy, or in the report. Where the factory can produce the thing and the user only has to approve it, bring the draft, already on the branch, instead of the question (`blockers.md`, "Bring a draft, not a question"). When the user provides something, verify it with the cheapest real call, `bd gate resolve <gate>`, close the prerequisite bead, and the blocked work returns to `bd ready`. Whatever is still gated when the epic is otherwise finished moves out as `factory:deferred` and is listed in the report under "Waiting on you".
+Every other choice a worker reports, or you meet, is a decision: take the recommended option, record it as `blockers.md` says, and go on; never ask. A one-way one is built too, its bead held open behind a gate and blocking its task, and the user notified; only the merge waits: the landed task stays open until `koujou release` (`bd close` refuses it), and `factory-ship` stops at the pull request.
+<!-- /protected -->
 
 ### Lessons as they happen
 
@@ -186,11 +201,13 @@ Some work can only be proven where it runs: a scheduled job on the server, a cha
 
 ## 3. Validate
 
+<!-- protected: gate, validator -->
 First run the gate on the epic branch, acceptance suite included, against the build you are about to validate, and every task's acceptance command together (`koujou accept --parent <epic>`, or `--label factory:pass-<n>`): each passed alone when its branch landed, and this shows they all still pass on the assembled branch. Put the output in the report. Where a command in this run needs the network (a build that fetches fonts, a suite that reads a remote table) and may outlast the shell's time limit, start it in the background yourself with the access it needs: one that times out and is moved to the background may continue without that access, and then fails for a reason that has nothing to do with the code (seen as `getaddrinfo ENOTFOUND` from a suite that had passed minutes before). Then spawn one `factory-validator` (`koujou spawned <epic> --role validator --for "<brief>"`) with: the epic id, the environment and how to reach it, sign-in or seed instructions from the profile, the path to the requirements file, the path to `FACTORY.md`, the tester's `manual_checks` list, the Test map rows for the modules this run touched (so it can cross-check behind the interface), the evidence directory (`<work order>/evidence/`), the profile's known gaps in the gate so it concentrates there, the gate result you just ran (so it counts as checked elsewhere), and any open prerequisite whose absence makes a criterion uncheckable for now.
 
 From the second round on, tell the validator which bugs were fixed since the last round: it re-runs their reproduction steps, re-checks the epic's success criteria and the requirement-level acceptance lines for regressions, and need not repeat task-level criteria that passed before and whose code has not changed.
 
 Verdict `pass` → stamp `validated_at` and go to *Close the epic*. Otherwise triage.
+<!-- /protected -->
 
 ## 4. Triage
 
@@ -210,7 +227,9 @@ Commands are in the beads reference. Every bug filed here, deferred ones as much
 
 Fix-now bugs go back to step 1 as ready tasks, all of a round's bugs at once (one builder may take several in the same lane; a few-line fix with a known cause you make yourself, as in *Small fixes go small*). Give a lane's bugs to the builder that built the lane when it can still be continued (SendMessage, in a fresh worktree cut from the epic branch, `koujou spawned <bug> --role builder --resumed`): it knows the code, and it is not a new agent. On Orbitary pass 1 that builder fixed three validator bugs in 3 minutes; then rebuild, restart and validate again. When the lane's builder is gone (a resumed run, or a lane you built yourself), spawn one; a deeper bug found by a builder goes to that builder, which has just found its cause. Count a continued builder against the bug (`koujou spawned <bug> --role builder --resumed`) so the bug's agent log (in `koujou times`) shows who built it. A continued builder you end up not using (you made the fix yourself) is closed with `koujou reported <id> --role builder --outcome withdrawn`, so its log says so rather than counting it as work. Commit the validator's evidence (its scripts and reproductions) on the epic branch before cutting fix worktrees: a fix builder works from the epic branch and cannot see files left untracked in another checkout. A bug whose fix landed underneath it (a stacked bug) may end with a branch that only adds its test: `accept --red` then has nothing to take back, and `koujou accept` plus the gate is the check.
 
+<!-- protected: validator -->
 **Re-validating a fix round.** From the second round on, the check is the fixed bugs' reproductions plus a regression sweep of the epic's success criteria, not everything. You may run it yourself instead of spawning a validator only when every condition holds, each checked from evidence, not judged: every fix's diff stays inside its bug's lane (compare the file paths) and touches no `security` task's code; each bug's recorded reproduction is replayed at the surface where it was seen (a page bug in a browser, not through the tool behind it); round 1's recorded criteria sweep (the validator's scripts in `evidence/`) is re-run in full against the build to be deployed; the gate and `koujou accept --parent <epic>` pass; the round fixed at most three bugs. Any condition unmet, or a script missing → spawn the validator. Put the replay and sweep output in the report. On Orbitary pass 1 a re-run of the validator's probes confirmed three fixes in minutes, but it replayed a page bug through the tool and skipped the sweep, which is exactly what these conditions now forbid.
+<!-- /protected -->
 
 **Bugs stack.** A builder sent to fix a bug sometimes finds that it cannot be fixed where it shows: the cause is a deeper defect, in another lane or larger than the bug. It reports `status: blocked` with `blocked_by`. File that defect as its own `bug` bead, child of the epic, and put it underneath the first: `bd dep add <bug> <deeper bug>`. The first bug leaves `bd ready`; the deeper one is built, reviewed and landed; closing it brings the first back (`koujou ready`, which counts the first bug's in-progress claim as in flight, not `bd ready`), and its builder continues. The same holds one level further down. Nothing here needs a counter: the dependency graph is the stack, and `bd ready` is its top.
 
@@ -222,6 +241,7 @@ koujou converge <epic> --record      # or: --label factory:pass-<n>; add --sandb
 
 It reads the run from beads and prints what to do:
 
+<!-- protected: budgets -->
 | It says | Because | You do |
 |---|---|---|
 | `continue` | Bugs are closing: fewer are open than a round ago, or this is an early round | Next wave. |
@@ -231,6 +251,7 @@ It reads the run from beads and prints what to do:
 | `stop: every open bug is stuck` | Nothing is left that can be built | Report as partially delivered. |
 
 On a `stop`, the loop is not converging, which usually means a requirement or design problem that more fixing will not solve. Gate the epic (`bd gate create --blocks <epic> --reason ...`) and bring the user the pattern you see in the failures: which criterion keeps failing, what each fix changed, and what you think is actually wrong. The budget is a backstop against a loop the other signs missed; if the run is plainly converging when it trips, say so and ask for more rather than treating it as a failure.
+<!-- /protected -->
 
 ## 5. Report and ship
 
@@ -267,3 +288,26 @@ At preflight and when resuming, look for work that shipped while no session watc
 
 
 All state is in beads and git, so a run can be picked up in a new session: `bd show <epic> --json` for the round counter, `bd list --parent <epic> --status in_progress` for tasks that were in flight (check their worktrees and mailboxes, then re-review or re-brief), `bd gate list` for what is waiting on the user, and `bd list --label factory:awaiting-merge` for work that is built and waiting to ship (`factory-ship`).
+
+## Headless
+
+`/factory-run <epic> --headless` is one pass of the loop driver (koujou loop): a fresh session with no one reading it, under the project's allow-list. It does everything above, with these differences.
+
+- **Start** by following *Resuming*: beads and git say where the epic stands. At the claim, stamp `koujou_commit` as in *Preflight*. Skip `koujou board start` and `koujou awake`: the loop holds them.
+- **No approved plan:** if the epic holds only a request, write the plan package first (`factory-spec`, `factory-design` for lane L, `factory-plan`, its tasks under this epic), taking the recommended default for every question and recording it; notify that the plan waits for `koujou approve`, and end the pass `AWAITING-APPROVAL`. A plan already written and not approved ends the pass at once.
+- **Never ask in chat.** Wherever this skill says to ask or tell the user, record it where the run keeps state (a `factory:needs-user` bead and gate, the notes, the report) and send it with koujou notify "<title>" "<message>"; then carry on with everything not behind it.
+<!-- protected: permissions -->
+- **Permissions.** The pass runs with `--permission-mode dontAsk`, never `--dangerously-skip-permissions`. A tool the allow-list denies is not worked around: record what it was for and notify, as for any blocker.
+<!-- /protected -->
+- **A pass waits for its own subagents** and never ends with an agent in flight (`koujou status` shows none live for the epic): start every agent in the foreground, never in the background (several Agent calls in one message run in parallel and the pass waits for all of them), so a builder sent back is continued by message inside the pass. In the first real loop run builders were started in the background, the pass could not wait for them (the allow-list denies polling loops) and ended with both in flight. Stamp each time when it happens with `koujou stamp <id> <key>...` (headless passes may not use `$(…)`; a time typed by hand was minutes off, some in the future), never afterwards from memory.
+- **Commands under the allow-list:** one command per call, with absolute paths; no shell variables (`K=…;`) and no `cd <dir> && …` chains; set a variable for one command with `env PORT=<port> npm start`; scratch files go under the worktree root (`<worktree-root>/_scratch/<task>`), not outside the project. In the second real run every pass lost turns to such denials and validation fell back to a fixed port.
+- **End the pass at the next cut point**, with exactly one JSON object matching skills/factory-run/marker.schema.json as the final message, nothing after it:
+
+| Cut point | Final message |
+|---|---|
+| A build wave fully landed or parked, more to do; or the context is getting full (state saved in beads first) | `{"marker": "CONTINUE", "arg": "<epic>"}` |
+| Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>"}}` |
+| The plan is not approved | `{"marker": "AWAITING-APPROVAL", "arg": "<epic>"}` |
+| A blocker, and no ready task left in the epic | `{"marker": "BLOCKED", "arg": "<bead>"}` |
+| Shipped and the retro done | `{"marker": "DONE", "arg": "<epic>"}` |
+| Over budget (`koujou spawned` exit 3), or `koujou converge` says stop | `{"marker": "STOP", "arg": "<reason>"}` |

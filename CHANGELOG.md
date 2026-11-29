@@ -2,6 +2,36 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — the koujou loop, after two real runs (kj-po8.5)
+
+loop-todo (demo-todo through `koujou loop`, no chat, one `koujou approve`) ran twice for real: 22.5 min, 3 passes, 4 agents (29/33, defects found); then 21.5 min, 4 passes, 4 of 10 agents, about $15, **34/34**. Fixed from the runs:
+
+- **bin/koujou-loop.py**: the marker schema without its `$schema` line (claude refused it); task worktrees allowed by absolute path; after each pass, agents their stage stamp ended are logged and taken off `agent_live`; every pass's JSON kept and its cost in the loop log; `loop status` shows what `koujou next` says now once the loop has ended; `--factory <dir>` points passes at another checkout (how the demos test a branch).
+- **factory-run (Headless)**: agents in the foreground, so a pass waits for them (the first run ended a pass with builders in flight); times via `koujou stamp` (typed times were minutes off); one command per call, `env VAR=… cmd`, scratch under the worktree root (every pass lost turns to denials).
+- **bin/koujou**: `koujou stamp <id> <key>...`; `approve` finds the plan on the epic worktree and commits there; `accept --help`; accept and budget skip decision beads.
+- **bin/koujou-allowlist.py**: each profile command's program (`npm *`), `env`, `curl`, `sleep`, `kill`; no dead `../` worktree rules.
+- **tests/static/words.baseline**: 35365 → 35942: the loop's policy and headless text are new behaviour, approved with the design (docs/design/loop.md), not retro growth.
+
+## 2026-11-29 — the koujou loop: koujou next (kj-po8.1)
+
+- **bin/koujou-next.py, factory-run**: `koujou next` says what an epic or pass needs next, from beads and git in one `bd export`; factory-run stamps `epic_reviewed_at` and `retro_at`. Because the loop driver needs a next step that no dead pass can leave stale (design: docs/design/loop.md). Expected effect: a resumed or headless pass starts at the right step without reading the chat.
+
+## 2026-11-29 — the koujou loop: headless passes and their guards (kj-po8.4)
+
+- **factory-run**: a Headless section: `--headless` never asks in chat (records and notifies), waits for its own agents, and ends each pass at a cut point with the marker JSON the loop driver reads; the epic is stamped with `koujou_commit` at the claim. Because the loop (design `docs/design/loop.md`) re-runs factory-run with a fresh context per pass. Expected effect: no pass hangs on a question or ends with agents in flight.
+- **bin/koujou, bin/koujou-allowlist.py**: `koujou init` writes (or merges into an existing) permissions allow-list for factory runs, and leaves settings that do not parse untouched instead of overwriting them; `koujou allowlist check` fails bad, missing or bypassing settings with the reason. Because headless Claude Code ignores bad settings silently and `dontAsk` then denies everything. Expected effect: a typo stops the loop before its first pass, not halfway through one.
+- **bin/koujou**: `koujou update` refuses (unless `--force`) while a registered project has an epic in progress with live agents or a running loop, naming it. Expected effect: no epic changes factory mid-run.
+- **scripts/loosening-check.sh, protected markers, factory-retro, tests/static**: reviewer, validator, gate, permissions, budgets, blockers and the retro's own rule are marked `<!-- protected: ... -->`; the check flags a diff touching them, fewer `koujou spawned` lines or a lowered limit, and the retro sends flagged changes to the owner and auto-merges the rest when green; the static tier prints the skills' word count and fails past `tests/static/words.baseline` plus 500. Expected effect: the factory improves itself without loosening or growing unseen.
+
+## 2026-11-29 — decisions never stop work; one-way changes never merge unseen (kj-po8.3)
+
+- **blockers.md, factory-plan, factory-run, factory-ship, agents/factory-builder, agents/factory-reviewer, beads.md**: a blocker is now only an input the user must produce (a credential, an account or access, a third-party document, a paid action), a `factory:needs-user` bead whose gate holds only the work behind it. Every other choice is a `factory:decision` bead (chosen, alternatives, how to reverse) and work goes on. A one-way choice (data deleted or overwritten, messages to real people, money, auth boundaries, text users rely on, a third-party registration) is built as recommended and labelled `factory:one-way`: only its merge waits, and `koujou ship` stops at the pull request until `koujou release`. factory-plan's "no default: it is a question" becomes "in the plan package with a recommendation". The epic review audits every decision bead's classification; one-way recorded as reversible is P1. Because the owner wants the factory to run end to end, stopping only for external inputs (design: the koujou loop). Expected effect: a mid-run decision never stops a run; no one-way change reaches the base unreleased.
+- **bin/koujou**: `koujou approve <epic>` (stamps `plan_approved_at`, which `koujou next` reads; marks the work order approved; resolves an approval gate), `koujou supply <bead>` (resolves an input's gate and closes it; refuses a note that looks like a secret), `koujou release <bead>`, and `koujou notify` (macOS notification, always `notifications.log`, never fails). The demo's "ask" is now an input (a key), not a decision. Expected effect: the owner's two jobs need no chat.
+
+## 2026-11-29 — the koujou loop driver (kj-po8.2)
+
+- **bin/koujou-loop.py, skills/factory-run/marker.schema.json, bin/koujou-spawned.py**: `koujou loop start|status|stop|log` runs headless `/factory-run` passes one after another with `--permission-mode dontAsk` and the marker schema, under a pass timer that kills the process group; one loop per project (a lock file), a STOP file, agents a gone pass left live ended with the new outcome `lost`, a failed pass classified (rate limit or a slept-through timeout retried uncounted, anything else retried once then the epic parked), a daily cap, one log line per pass. Because the factory ran inside one long chat and stopped when the laptop slept or the context filled (docs/design/loop.md). Expected effect: the demo runs end to end with no chat and no agent left live; tier-1 tests cover every driver path with a fake claude.
+
 ## 2026-11-28 — the last four lessons of the day (kj-nct, kj-5ij, kj-vfd, kj-af1)
 
 - **bin/koujou-spawned.py**: an agent started in the same second as its stage stamp starts a second after it. Because times are kept to the second and an agent counts as ended once its stage is stamped at or after its start, so a builder sent back just after `built_at` vanished at once: the cause of the flaky CI test "spawned --resumed marks the agent live" (kj-af1). Expected effect: that test never fails again; the board shows such a builder.

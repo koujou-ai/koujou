@@ -97,7 +97,8 @@ In your terminal:
 
 | Command | Action |
 | --- | --- |
-| `koujou init` | Wire the current project: beads, `FACTORY.md`, `AGENTS.md`, `CLAUDE.md`. |
+| `koujou init` | Wire the current project: beads, `FACTORY.md`, `AGENTS.md`, `CLAUDE.md`, and a permissions allow-list in `.claude/settings.json` (merged into yours) for runs with nobody to answer prompts. |
+| `koujou allowlist check` | Exit 0 when the project's settings parse and have an allow-list, 1 with the reason (headless runs ignore bad settings silently). |
 | `koujou doctor` | Check the installation and the current project. |
 | `koujou accept <task-id>` | Run a task's acceptance tests (or `--parent <epic-id>` for all of an epic's). |
 | `koujou accept --red <task> --base <ref>` | Prove the task's tests fail without its change (code taken back, tests kept). Replaces the per-task reviewer's hollow-test check. |
@@ -110,12 +111,19 @@ In your terminal:
 | `koujou budget <epic-id>` | The run's agents and working hours against its budget; exits 1 when over. |
 | `koujou spawned <id>... [--role <role>]` | Count one agent run against a task, or against the epic for agents no single task owns (scouts, the validator), so `koujou times` and the run's budget see every agent; checks the budget and exits 3 when the run is over it. |
 | `koujou converge <epic-id>` | After a validation round: may the fix loop go on? Says continue, which bug is stuck, or stop, from the run's record. |
+| `koujou next <epic-id>` | What an epic (or `--label factory:pass-<n>`) needs next, from beads and git: approval, a build wave, the epic review, validation, a fix round, ship, retro, done, blocked behind a gate, or parked by the loop. `--queue` lists every approved epic in priority order; `--json` for the loop. |
 | `koujou wait <epic-id> start\|end` | Mark when a run stops to wait for you and when it resumes, so `koujou times` reports waiting apart from work. |
+| `koujou loop start --epic <id>\|--queue` / `status` / `stop` / `log` | Run the factory without a chat: one headless `/factory-run` pass at a time, each ending with a marker the loop acts on (continue, wait on CI or a time, park on approval, a blocker or STOP, done). Survives sleep, rate limits and a dead pass; a project has one loop. |
 | `koujou awake start\|stop\|status` | Keep the machine from sleeping while a run lasts (`caffeinate` on macOS, `systemd-inhibit` on Linux). The delivery loop starts it for you. |
 | `koujou direct start "<title>"` / `done <id> [--pr <url>]` | A bead for work done directly in the session, without factory stages: opened and claimed before the work, so the board shows it, with a branch `direct/<id>` when started on the base branch; closed with the pull request and the time. |
 | `koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]` | Ship a branch in one step: a small Direct change, or an epic or pass branch (`factory/<id>`, from its worktree or with `--branch`). Runs the gate from `FACTORY.md` where the branch is checked out (a red gate, or one that rewrites tracked files, stops it), pushes, opens the pull request (with `--body-file`), waits for its checks, merges by the method in `FACTORY.md` only at the commit they passed on, deletes the remote branch, then watches the deploy run the merge started when the profile's deploy is a CI run on the base (or names, or runs with `--deploy`, its deploy command), and re-runs each `--verify` check until it passes or `--verify-for` minutes (default 30) run out: a check that never passes fails the ship. Stops at the pull request where the profile says the user merges. |
+| `koujou stamp <id> <key>...` | Set each metadata key (`built_at`, `merged_at`…) to the current UTC time: how a headless pass, which may not use `$(…)`, records when things happened. |
+| `koujou approve <epic> [--note <text>]` | Approve a plan without a chat: stamps `plan_approved_at` on the epic, sets `status: approved` on its requirements, design and plan (found from the epic's `spec_id`), and resolves an approval gate on it. |
+| `koujou supply <bead> [--note "<where>"]` | You have put a `factory:needs-user` input where the bead says: resolves its gate and closes it, so the work behind it goes on. Never pass the secret itself; a note that looks like one is refused. |
+| `koujou release <bead>` | Let a held one-way change merge: resolves the `factory:one-way` bead's gate and closes it. Until then `koujou ship` opens the epic's pull request but does not merge it. |
+| `koujou notify "<title>" "<message>"` | Tell you something: a macOS notification where one is available, and always a line in `~/.koujou/notifications.log`. Never fails the caller. |
 | `koujou demo <dir> [<prefix>]` | Seed a throwaway beads project (two epics, a live agent, blocked tasks, an ask, closed work) for validating or photographing anything that reads beads. It is put on no board. |
-| `koujou update` | Pull the latest koujou and relink. |
+| `koujou update [--force]` | Pull the latest koujou and relink. Refuses while any project has an epic in progress (live agents or a running loop), so an epic finishes on the factory it started on. |
 | `koujou uninstall` | Remove the links. Beads and your projects are untouched. |
 
 In Claude Code:

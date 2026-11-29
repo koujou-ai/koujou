@@ -60,7 +60,7 @@ When the work is an existing backlog issue with no criteria, planning it means b
 
 A task whose lane touches sign-in, sessions, permissions, redirects, file handling, outbound requests, payments, secrets or dependencies gets the label `security`: it gets an independent per-task reviewer in the delivery loop (other tasks are checked by the orchestrator), and it marks where an on-demand security review (`factory-security-review`) should look first. Label a task `review` for the same per-task reviewer when it is subtle in another way (concurrency, a data migration). Keep both rare: each is an agent.
 
-Kinds of task to remember: a `spike` for each unknown the design flagged; migration and rollout tasks; documentation the project requires in the same change; a `decision` bead with a gate for anything the user still has to choose.
+Kinds of task to remember: a `spike` for each unknown the design flagged; migration and rollout tasks; documentation the project requires in the same change. A choice is not a task: it goes in the plan package (see the gate).
 
 ## A pass from the backlog
 
@@ -73,7 +73,7 @@ When the user asks the factory to work through existing issues instead of a new 
 4. **Write `intake.md`** in the work order (`docs/factory/pass-<n>/`), `status: draft`:
    - the issues, one line each, with the lane and wave;
    - `## Prerequisites`, the same table `factory-spec` writes (see `blockers.md`), from the scouts' (a) and (c). For each thing that must be created or changed in production, the row says how it gets there and who may do it according to the profile's Deploy policy; where the profile reserves it for the user, the ask is for leave to do it, with the exact command;
-   - `## Decisions`, from (b): each with the options, the default the factory will take if the user says nothing, and what it would cost to change later. Take the default only for choices that are cheap to reverse. A choice that touches security, money, data that cannot be recovered, or what users are promised has no default: it is a question, and the task that needs it waits behind a `decision` bead with a gate;
+   - `## Decisions`, from (b): each with the options, the one the factory recommends and will take if the user says nothing, and how it would be reversed. A choice that touches security, money, data that cannot be recovered, or what users are promised is marked one-way and decided here, with a recommendation the approval covers; one that comes up mid-run is built as recommended and its merge held (`blockers.md`);
    - `## Cannot be verified locally`, with what would make each verifiable.
 5. **Ask once.** Show the user the intake in one message: what you need, where to put it, the permissions you are asking for, the decisions with their defaults, and what happens to each issue if they cannot answer now. Write it as `blockers.md` says under "Asking so that it gets answered". Record the answers, create the `factory:needs-user` beads and gates as `blockers.md` describes, drop or defer the issues that cannot proceed, and mark the intake `approved`.
 
@@ -108,7 +108,7 @@ Read the swarm analysis critically: are the waves what you expect; is the parall
 
 ## Gate: the one human gate
 
-This is where the user approves the work: requirements, design (lane L) and plan, together, in one message they can read in a couple of minutes. Lead with what will be built and the decisions you defaulted, then the prerequisites as one batch of asks, then the plan. Show the user the epics, the task list by wave, the run's budget (three agents per task, at least ten; an hour per task, at least four), what runs in parallel, what is waiting on them (the open prerequisites, with what each one blocks), and anything deliberately left out or moved to the next pass. On approval, set `status: approved` on the requirements, design and plan alike; the plan is the contract for `factory-run`, which then runs through to the merge without asking again. If the project also keeps a human roadmap, add the epic to it now.
+This is where the user approves the work: requirements, design (lane L) and plan, together, in one message they can read in a couple of minutes. Lead with what will be built and the decisions you recommend (one-way ones first), then the prerequisites as one batch of asks, then the plan. Show the user the epics, the task list by wave, the run's budget (three agents per task, at least ten; an hour per task, at least four), what runs in parallel, what is waiting on them (the open prerequisites, with what each one blocks), and anything deliberately left out or moved to the next pass. On approval, run `koujou approve <epic>` (the user can also run it without a chat): it stamps `plan_approved_at`, sets `status: approved` on the requirements, design and plan (found from the epic's `spec_id`, as in `plan-example.json`) and lifts any approval gate; the plan is the contract for `factory-run`, which then runs through to the merge without asking again. If the project also keeps a human roadmap, add the epic to it now.
 
 ## Next
 
