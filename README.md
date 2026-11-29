@@ -82,7 +82,7 @@ koujou update
 * **Time-boxed agents:** every agent's brief carries a time limit (a reviewer 30 minutes, a builder or the validator 60). Past it, a reviewer reports what it verified and marks the rest unverified; a worker that has gone quiet, builder, reviewer or validator, is noticed at the next landing and replaced, instead of being waited on for hours.
 * **QA department:** builders write each task's acceptance tests (a separate test engineer only for large work whose flows cross tasks); a validator uses the running product in a real browser, then reads back what it stored (the database, your cloud account, GitHub) wherever it has read access, and saves evidence. Everything is validated on a local build, so you need no cloud account; a deployed test environment is optional.
 * **Works out how to test your project:** setup reads the code, the tests and the infrastructure and writes a test map: how each module is exercised, where its state lives and how to read that back. You are asked only about what it could not infer, before work starts. Ask it to check one module on its own (`/factory test the billing module`) and it does.
-* **Ships by pull request:** the factory pushes the branch, opens the PR, waits for CI, merges when you approve, then checks the deploy and closes the issues. Production changes a normal deploy doesn't make (a new table, a migration) follow a fixed routine: diff first, apply only the expected change, verify, and check after the deploy that the shipped code is really using it.
+* **Ships by pull request:** the factory pushes the branch, opens the PR, waits for CI, merges it as soon as it is mergeable, then checks the deploy and closes the issues. Production changes a normal deploy doesn't make (a new table, a migration) follow a fixed routine: diff first, apply only the expected change, verify, and check after the deploy that the shipped code is really using it.
 * **Knows where the time went:** every task's build, review and queue time is recorded in beads; `koujou times` adds it up, with time spent waiting on you counted apart from work.
 * **You are asked once:** API keys, access and decisions are requested up front, in one batch, including when the work comes from your existing backlog. What you can't provide is built against a fake and listed under "Waiting on you". Permission counts too: "may the factory create this table, or will you?" is asked at the start, not when the branch is finished.
 * **Asks you can answer in a line:** anything that would block the merge reaches you while work continues, not in the final report. Wording and similar asks arrive as a draft to approve, and security findings are told in plain steps: who does what, and what you would lose.
@@ -137,7 +137,7 @@ In Claude Code:
 | `/factory-plan` | Design → epics and a task graph in beads. |
 | `/factory-run <epic-id>` | The delivery loop: build, review, merge queue, validate, triage. |
 | `/factory-security-review <branch or PR>` | On demand: security agents read the change through three lenses; findings become beads. |
-| `/factory-ship` | Pull request, CI, merge with your approval, deploy check, close the issues. |
+| `/factory-ship` | Pull request, CI, merge once it is mergeable, deploy check, close the issues. |
 | `/factory-retro` | Learn from the run and improve the factory. |
 
 ## 🔄 How a run goes
@@ -164,7 +164,7 @@ Max parallelism: 3
 
 **4. QA.** The acceptance suite runs and a validator uses the real product, locally. Bugs are triaged: fix now (back into the loop) or defer to the next phase.
 
-**5. It ships.** You get a report (what was built, the evidence, the time it took, what was deferred, what is waiting on you) and a pull request. Approve, and the factory merges it and checks the deploy.
+**5. It ships.** You get a report (what was built, the evidence, the time it took, what was deferred, what is waiting on you) and a pull request. The factory merges it once it is mergeable (CI passed) and checks the deploy.
 
 See what's happening at any time:
 
@@ -175,6 +175,34 @@ bd epic status
 ```bash
 bd list --label factory:needs-user --status open
 ```
+
+## 🔁 Running without a chat
+
+The same run needs no chat. `koujou loop` runs one headless `/factory-run` pass at a time, each with a fresh context, and keeps its state on disk, so it survives sleep, rate limits and a pass that dies. Start it in your project, on one epic or on every approved epic in priority order:
+
+```bash
+koujou loop start --epic <epic-id>
+koujou loop start --queue
+```
+
+Decisions do not stop it: the factory takes its recommended option and records it. Three jobs stay yours, each one command:
+
+```bash
+koujou approve <epic>    # the plan (requirements, design, tasks) is approved
+koujou supply <bead>     # an input only you have (a key, access, a document) is where the bead says
+koujou release <bead>    # a held one-way change (deleted data, money spent, a message sent) may merge
+```
+
+Never pass a secret to `koujou supply`. An epic that waits on you is parked and picked up again once you have answered; with `--queue` the next epic goes on meanwhile.
+
+You are told when a plan is ready, when something waits on you, and when an epic stops or is done: by a notification (always also a line in `~/.koujou/notifications.log`) and on the board. To look for yourself:
+
+```bash
+koujou loop status
+koujou loop log
+```
+
+`koujou loop stop` ends the loop after its current pass; `--now` kills the pass too. The design is in [`docs/design/loop.md`](docs/design/loop.md).
 
 ## 🏭 The workers
 
