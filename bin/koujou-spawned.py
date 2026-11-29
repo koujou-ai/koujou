@@ -17,7 +17,7 @@ import json
 import pathlib
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # Time boxes in minutes, by role: what `koujou status` and `koujou ready` hold each live agent to.
 BOX = {"builder": 60, "reviewer": 30, "epic-review": 45, "validator": 60, "tester": 60, "scout": 20, "security": 30}
@@ -25,7 +25,7 @@ BOX = {"builder": 60, "reviewer": 30, "epic-review": 45, "validator": 60, "teste
 DONE_STAMP = {"builder": "built_at", "reviewer": "reviewed_at", "validator": "validated_at"}
 
 
-OUTCOMES = ("done", "blocked", "fail", "pass")
+OUTCOMES = ("done", "blocked", "fail", "pass", "withdrawn")  # withdrawn: continued, then not used (kj-vfd)
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -204,7 +204,14 @@ def main(args):
             sys.exit("--resumed needs --role: it marks a continued agent live again without counting a new run")
         if role:
             meta = dict(shown[0].get("metadata") or {})
-            now = datetime.now(timezone.utc).strftime(FMT)
+            started = datetime.now(timezone.utc).replace(microsecond=0)
+            # Times are kept to the second, and an agent counts as ended once its stage is stamped at or after its start.
+            # An agent started in the same second as that stamp (a builder sent back just after built_at) would vanish
+            # at once; start it a second after the stamp instead (kj-af1: the flaky "--resumed marks it live" test).
+            stamp = _t(meta.get(DONE_STAMP.get(role, ""))) if DONE_STAMP.get(role) else None
+            if stamp and stamp >= started:
+                started = stamp + timedelta(seconds=1)
+            now = started.strftime(FMT)
             key = f"{role}@{now}"
             live = [k for k in (f"{r}@{t.strftime(FMT)}" for r, t in live_agents(meta)) if k != key] + [key]
             if not brief and resumed:  # a continued agent keeps the brief it was last given

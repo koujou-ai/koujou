@@ -2,6 +2,13 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-28 — the last four lessons of the day (kj-nct, kj-5ij, kj-vfd, kj-af1)
+
+- **bin/koujou-spawned.py**: an agent started in the same second as its stage stamp starts a second after it. Because times are kept to the second and an agent counts as ended once its stage is stamped at or after its start, so a builder sent back just after `built_at` vanished at once: the cause of the flaky CI test "spawned --resumed marks the agent live" (kj-af1). Expected effect: that test never fails again; the board shows such a builder.
+- **bin/koujou-spawned.py, factory-run**: `koujou reported --outcome withdrawn` for a continued agent that ends up unused (kj-vfd). Expected effect: the agent log does not count it as work.
+- **agents/factory-builder, tests/lib/expect.sh**: after a conflict-free rebase a builder runs its acceptance command and the fast gate, not a slow suite, and rebases once before reporting; `KOUJOU_CHECK=<pattern>` runs only matching checks. Because two builders re-ran a 20-minute suite after every sibling landed (kj-nct). Expected effect: no repeated slow suites per builder.
+- **factory-run**: the epic branch is created once the graph exists in beads; the validator's evidence is committed on the epic branch before fix worktrees are cut (kj-5ij). Because the demo renamed a temporary branch, and a fix builder could not find a repro script left untracked.
+
 ## 2026-11-28 — the kj-xfm checklist: what the rest of the Orbitary session showed
 
 Closes the epic kj-xfm. Code items have their own entries below (ship, tidy, tracker discovery and doctor, the agent log). The rest:
