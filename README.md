@@ -193,7 +193,7 @@ koujou supply <bead>     # an input only you have (a key, access, a document) is
 koujou release <bead>    # a held one-way change (deleted data, money spent, a message sent) may merge
 ```
 
-Never pass a secret to `koujou supply`. An epic that waits on you is parked and picked up again once you have answered; with `--queue` the next epic goes on meanwhile.
+Never pass a secret to `koujou supply`. An epic that waits on you is parked; with `--queue` the next one goes on meanwhile. Once you have answered, a loop still running picks it up; one that has ended, you start again.
 
 You are told when a plan is ready, when something waits on you, and when an epic stops or is done: by a notification (always also a line in `~/.koujou/notifications.log`) and on the board. To look for yourself:
 
