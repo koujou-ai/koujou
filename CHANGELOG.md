@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — koujou runs on its own factory
+
+- **Changed:** koujou has a `FACTORY.md` profile and the headless allow-list `koujou init` writes, so `koujou loop` can deliver changes to koujou itself (gate `tests/run.sh`, pull request, merge as soon as CI passes).
+- **Why:** the loop's first real work after it shipped was a README fix for koujou, and the loop refused to start without a profile.
+- **Expected effect:** small koujou changes go through `koujou loop` and need nobody past the plan approval; the next retro compares their time against doing them in a chat.
+
 ## 2026-11-29 — the koujou loop, after two real runs (kj-po8.5)
 
 loop-todo (demo-todo through `koujou loop`, no chat, one `koujou approve`) ran twice for real: 22.5 min, 3 passes, 4 agents (29/33, defects found); then 21.5 min, 4 passes, 4 of 10 agents, about $15, **34/34**. Fixed from the runs:
