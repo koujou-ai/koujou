@@ -827,7 +827,7 @@ check "kj-07q.1: the pull request bullet, the /factory-ship row and step 5 each 
 
 echo "  trivial work stops paying for the whole run (kj-1vg)"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/state-direct"
-DR="$WORK/direct"; mkdir "$DR" && cd "$DR" && git init -q -b main && bd init --non-interactive --skip-agents --prefix dr >/dev/null 2>&1
+DR="$WORK/direct"; mkdir "$DR" && cd "$DR" && git init -q -b main && bd init --non-interactive --skip-agents --prefix dr >/dev/null 2>&1; trust "$DR"
 dstep() { "$K" next "$@" --json | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['step'], ' '.join(r['ready']))"; }
 de=$(bd create "Fix a README sentence" -t epic -p 1 --silent); bd update "$de" --set-metadata lane=direct >/dev/null
 check "kj-1vg.1: an epic sized Direct (lane=direct) is the direct step, with no plan approval and no tasks, itself ready" test "$(dstep $de)" = "direct $de"
