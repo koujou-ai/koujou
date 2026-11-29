@@ -494,7 +494,6 @@ class Loop:
             start = f"koujou loop start --epic {self.epic}" if self.epic else "koujou loop start --queue"
             self.notify("koujou loop: stopped waiting", f"nothing was answered in {self.idle_hours:g}h ({why}); "
                         f"answer it (koujou loop ask), then: {start}")
-            self.log(epic=self.epic, marker=None, arg=why, duration_s=0, result="idle-exit", counted=False)
             self.state(status=f"idle-exit: {why}", step=None)
             return False
         self.state(status=f"waiting for you: {why}", epic=self.epic, step=None)
@@ -770,9 +769,10 @@ def ask(args):
             if got != q["buttons"][-1]:
                 print(f"{epic}: later (answer with: {line}, or bring this back with: koujou loop ask {epic})")
                 continue
+            waiting = running_pid(d)  # asked before the answer: a loop that resumes and finishes after it is no reason to start one
             r = koujou(*q["cmd"], cwd=str(project()))
             print((r.stdout + r.stderr).strip())
-            if r.returncode == 0 and not running_pid(d):  # nothing is waiting to pick it up: run the commands for the owner
+            if r.returncode == 0 and not waiting:  # nothing was waiting to pick it up: run the commands for the owner
                 r = koujou("loop", "start", "--epic", epic, cwd=str(project()))
                 print(r.stdout.strip())
     return 0
