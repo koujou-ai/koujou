@@ -14,9 +14,13 @@ Run headless by `koujou loop`, one pass. Validated at `9e30005` on `factory/kj-0
 ## Evidence
 
 - Acceptance: `env KOUJOU_CHECK=kj-07q.1 bash tests/cli/test_koujou.sh` passes (three checks named `kj-07q.1`), on the task branch and again on the assembled branch; `koujou accept --red` shows them failing with the change taken back.
-- Gate: `tests/run.sh` PASS on the baseline and on the task branch at `396f65e`. The epic review's one-sentence fix (`f8e2268`) came after; `tests/run.sh static` and the acceptance command were re-run on it and pass. The full gate on the assembled branch ran through static, every CLI check and 15 scenario setups without a failure, and was then stopped by the session's time limit for background commands (it ran beside the validator and the acceptance run, and took twice as long). `koujou ship` runs the whole gate again before it pushes.
+- Gate: `tests/run.sh` PASS on the baseline and on the task branch at `396f65e`. The epic review's one-sentence fix (`f8e2268`) came after; `tests/run.sh static` and the acceptance command were re-run on it and pass. The full gate on the assembled branch ran through static, every CLI check and 15 scenario setups without a failure, and was then stopped by the session's time limit for background commands (it ran beside the validator and the acceptance run, and took twice as long). The whole gate was run once more on the assembled branch, alone, before the push (see Shipping).
 - Epic review (one reviewer): verdict fail, one blocking finding. The section said a parked epic "is picked up again once you have answered"; the driver exits when it has nothing to run, so nothing picks it up unless a loop is still running. The sentence was copied from `docs/design/loop.md`. Fixed by the orchestrator (one sentence), checked against `bin/koujou-loop.py`.
 - Validator: pass. It read the README as a new user and ran each command the section names from the epic worktree with a temporary `KOUJOU_STATE`; `supply` and `release` were exercised on a throwaway project. Commands and output: `evidence/sweep.sh`.
+
+## Shipping
+
+`koujou ship --dry-run` on this profile said it would gate on `tests/run.sh setups` only and merge locally into the main checkout: it reads "never" in the Push line as "no remote", and takes the last command of the Gate row (kj-jrh). It was not run. The pass shipped by the same steps by hand, as the profile's Git policy says: the full gate on this branch, push, pull request, CI, a merge commit at the commit the checks passed on. The merge commit is in the epic's close reason.
 
 ## Time
 
@@ -40,6 +44,7 @@ Nothing.
 
 ## Deferred
 
+- kj-jrh (factory lesson, P1): `koujou ship` misreads this profile (above).
 - kj-5ch (factory lesson): the loop exits when idle, so an epic the owner has answered is not picked up; the design says it is.
 - kj-49c: README step 3 still says reviewers pass or bounce each branch.
 - kj-7ez: `approve`, `supply` and `release` with no argument print no usage line.
