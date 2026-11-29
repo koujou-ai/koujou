@@ -20,14 +20,14 @@
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
 #   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
 #   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
-#                      a Direct change, epic or pass: gate, push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
+#                      a Direct change, epic or pass: gate (the Fast gate for a Markdown-only diff), push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
 #   koujou stamp <id> <key>...     set each metadata key to the current UTC time (built_at, merged_at…), for passes that may not use $(…)
 #   koujou approve <epic> [--note <text>]   the plan is approved: stamps plan_approved_at, marks the work order approved, lifts an approval gate
 #   koujou supply <bead> [--note <where>]   a factory:needs-user input is in place (never the secret itself): resolves its gate, closes it
 #   koujou release <bead> [--note <text>]   a factory:one-way hold may merge: resolves its gate, closes it
-#   koujou notify "<title>" "<message>"   tell the owner: macOS notification where available, always ${KOUJOU_STATE:-~/.koujou}/notifications.log
+#   koujou notify "<title>" "<message>"   tell the owner: macOS notification where available (not with KOUJOU_NOTIFY=log), always ${KOUJOU_STATE:-~/.koujou}/notifications.log
 #   koujou demo <dir> [<prefix>]   seed a throwaway beads project (epics, a blocked task, a live agent, an ask) for validation and screenshots
-#   koujou allowlist check   the project's .claude/settings.json parses and has a permissions allow-list (koujou init writes it)
+#   koujou allowlist check   the project's .claude/settings.json parses and has a permissions allow-list (koujou init writes it), and Claude Code trusts the project
 #   koujou update [--force]   pull the latest factory and relink; refuses while any project has an epic in progress
 #   koujou link        (re)link skills, agents and this command into ~/.claude and ~/.local/bin
 #   koujou uninstall   remove the links (beads and your projects are left alone)
@@ -165,6 +165,7 @@ else:
 PY
   # the allow-list that lets a run without a person (koujou loop) work; merged into one that exists, never bypassing
   python3 "$SRC/bin/koujou-allowlist.py" write
+  python3 "$SRC/bin/koujou-allowlist.py" trust   # headless runs drop the allow-list in a workspace not yet trusted
 
   # FACTORY.md
   if [[ -f FACTORY.md ]]; then say "  ok    FACTORY.md (kept)"
@@ -366,7 +367,8 @@ cmd_approve() { # the plan package is approved: stamp the epic, mark the work or
       awk '!d && /^status: / { print "status: approved"; d = 1; next } { print }' "$dir/$f" > "$dir/$f.tmp" && mv "$dir/$f.tmp" "$dir/$f" && say "status: approved in $dir/$f" && changed+=("$dir/$f")
     done
     if [[ -n "$wt" && "$dir" == "$wt"/* && ${#changed[@]} -gt 0 ]]; then
-      git -C "$wt" commit -q -m "Plan approved ($id, koujou approve)" -- "${changed[@]}" && say "committed on factory/$id"
+      # a pass may not have committed the package yet: untracked files match no pathspec until they are added (kj-fb7)
+      git -C "$wt" add -- "${changed[@]}" && git -C "$wt" commit -q -m "Plan approved ($id, koujou approve)" -- "${changed[@]}" && say "committed on factory/$id"
     fi
   else say "no work order found from the epic's spec_id: set status: approved on its documents yourself"; fi
   owner_resolve "$id" 'approv'
@@ -397,7 +399,8 @@ cmd_release() { # a held one-way slice may merge: resolve its gate and close the
 cmd_notify() { # tell the owner: a macOS notification where there is one, always a line in the log; never fails the caller
   local title="${1:-koujou}" msg="${2:-}" dir="${KOUJOU_STATE:-$HOME/.koujou}"
   { mkdir -p "$dir" && printf '%s\t%s\t%s\n' "$(now)" "$title" "$msg" >> "$dir/notifications.log"; } 2>/dev/null || true
-  if command -v osascript >/dev/null 2>&1; then
+  # KOUJOU_NOTIFY=log: the log line only, no desktop notification (tests, whose fake loops park in temp repos)
+  if [[ "${KOUJOU_NOTIFY:-}" != log ]] && command -v osascript >/dev/null 2>&1; then
     osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$title" "$msg" >/dev/null 2>&1 </dev/null || true
   fi
   return 0
@@ -445,6 +448,14 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   current="$(git branch --show-current)"; branch="${branch:-$current}"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
+  # A Markdown-only diff runs the profile's Fast gate, where it has one: the full gate tests code that did not change
+  # (a README edit on koujou waited 10 minutes on its CLI suite). CI still runs the rest on the pull request.
+  local fast changed against="$base"; fast="$(profile_cell 'Fast gate' "$profile")"
+  if [[ -n "$fast" && -n "$gate" ]]; then
+    git rev-parse -q --verify "refs/heads/$base" >/dev/null || against="origin/$base"
+    changed="$(git diff --name-only "$against...$branch" 2>/dev/null || true)"
+    if [[ -n "$changed" ]] && ! grep -qviE '\.(md|markdown)$' <<<"$changed"; then gate="$fast"; say "Markdown-only diff against $base: the fast gate"; fi
+  fi
   # The checkout that holds the branch (this one, or an epic worktree): the gate runs there and it must be clean.
   tree="$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == "branch " b { print w; exit }')"
   if [[ -n "$tree" ]]; then

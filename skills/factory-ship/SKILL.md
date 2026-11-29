@@ -51,7 +51,7 @@ From the epic worktree (or anywhere, with `--branch factory/<epic-id>`):
 koujou ship --title "<outcome, in the project's style>" --body-file <work-order>/pr.md --verify '<a check only the new build passes>'
 ```
 
-It runs the gate where the branch is checked out, pushes, opens the pull request, and carries on through steps 3 to 5; `--dry-run` shows what it would do.
+It runs the gate where the branch is checked out (the Fast gate for a Markdown-only diff), pushes, opens the pull request, and carries on through steps 3 to 5; `--dry-run` shows what it would do.
 
 Write `pr.md` from the report: what changed for users, by requirement or issue; how it was verified (gate result, review counts, validator verdict, a security review's result if the user asked for one, where the evidence is); what is not included (deferred, stuck, waiting on the user); what merging will trigger (a deploy to which environment); how to roll back. Keep it short enough to be read.
 

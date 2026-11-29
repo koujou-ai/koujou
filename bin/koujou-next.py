@@ -3,6 +3,8 @@
 What an epic (or a pass) needs next, computed from beads and git alone, never from a field a pass writes about itself:
 a pass that died would leave such a field stale. One `bd export` read.
 
+  direct             sized Direct at intake (metadata `lane=direct`): no plan approval, stages or agents; the pass
+                     makes the change itself and ships it (koujou ship); done once shipped
   awaiting-approval  no `plan_approved_at` (koujou approve)
   blocked            nothing can be built: every remaining task sits behind a gate, a needs-user or a stuck bead
                      (or a gate on the epic itself, or a fix loop that has stopped converging)
@@ -15,7 +17,7 @@ a pass that died would leave such a field stale. One `bd export` read.
   done               shipped and the retro is done
   parked             the loop parked it (its parked.json), and the reason it was parked still holds
 
---queue lists every approved epic and pass not yet done, in priority order, with its step. --json prints one object
+--queue lists every approved (or Direct) epic and pass not yet done, in priority order, with its step. --json prints one object
 ({epic, step, detail, ready, blocked_by}) or, with --queue, a list of them. Exit 0 unless the call itself is wrong."""
 import hashlib
 import importlib.util
@@ -129,6 +131,10 @@ def run_of(issues, sel):
     return holder, tasks
 
 
+def direct(d):
+    return d is not None and str(meta(d).get("lane") or "").lower() == "direct"
+
+
 def approved(holder, tasks, sel):
     if holder is not None and meta(holder).get("plan_approved_at"):
         return True
@@ -144,7 +150,14 @@ def underlying(issues, sel):
 
     shipped = bool(hm.get("pr_merged_at") or hm.get("shipped_at")) or (holder is not None and holder.get("status") == "closed")
     if shipped:
+        if direct(holder):
+            return res("done", "Direct: shipped")
         return res("done", "shipped and the retro is done") if hm.get("retro_at") else res("retro", "shipped; no retro_at: run factory-retro")
+    if direct(holder):
+        gates = [g for g in deps(holder, "blocks") if not finished(issues.get(g))]
+        if gates:
+            return res("blocked", "the Direct change is behind " + ", ".join(gates), blocked_by=gates)
+        return res("direct", "sized Direct: make the change, run the scoped gate, koujou ship --bead " + holder["id"], ready=[holder["id"]])
     if not approved(holder, members, sel):
         return res("awaiting-approval", "no plan_approved_at: the plan package waits for koujou approve")
     gates_on_epic = [g for g in (deps(holder, "blocks") if holder else []) if not finished(issues.get(g))]
@@ -231,9 +244,11 @@ def step_of(issues, sel, parks):
 def queue(issues, parks):
     out = []
     for d in issues.values():
-        if not meta(d).get("plan_approved_at"):
+        if direct(d) and d.get("status") != "closed" and "factory:run" not in labels(d):
+            sel = d["id"]
+        elif not meta(d).get("plan_approved_at"):
             continue
-        if d.get("issue_type") == "epic":
+        elif d.get("issue_type") == "epic":
             sel = d["id"]
         elif "factory:run" in labels(d):
             sel = next((l for l in labels(d) if l.startswith("factory:pass-")), None)

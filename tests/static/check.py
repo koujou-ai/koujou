@@ -188,6 +188,26 @@ if baseline is not None and words > baseline + WORD_MARGIN:
     fail(f"skills and workers have {words} words, {words - baseline} over the baseline {baseline} (margin {WORD_MARGIN}): "
          f"cut, or record the new count in tests/static/words.baseline in this commit and say why")
 
+# 11. trivial work does not pay for the whole run (kj-1vg): the Direct marker koujou next reads is the one planning sets,
+# the headless pass knows the step, profiles have a Fast gate row, and no skill tells a session to tail a running gate.
+plan_text, run_text = skills["factory-plan"].read_text(), skills["factory-run"].read_text()
+if '"lane"' not in (ROOT / "bin/koujou-next.py").read_text() or not all("lane=direct" in skills[s].read_text() for s in ("factory", "factory-plan", "factory-run")):
+    fail("kj-1vg.1: the Direct marker (metadata lane=direct) must be read by bin/koujou-next.py and named in factory, factory-plan and factory-run")
+headless = run_text.split("## Headless", 1)[-1]
+if "`direct`" not in headless or "koujou ship --bead" not in headless:
+    fail("kj-1vg.1: factory-run's Headless section must say what a pass does on a `direct` step (koujou ship --bead)")
+for path in (ROOT / "skills/factory/reference/profile-template.md", ROOT / "FACTORY.md"):
+    if "| Fast gate |" not in path.read_text():
+        fail(f"kj-1vg.2: {path.relative_to(ROOT)} has no `Fast gate` Commands row (koujou ship runs it for a Markdown-only diff)")
+if "once per epic" not in run_text:
+    fail("kj-1vg.2: factory-run must say the full gate runs once per epic, not after every landing")
+if not re.search(r"Size honestly first.*docs-only", plan_text, re.S | re.I) or "manual:` reads by the validator" not in plan_text:
+    fail("kj-1vg.4: factory-plan must size docs-only or few-line work Direct, and check documentation by a validator's read")
+for path in docs:
+    for line in path.read_text().splitlines():
+        if "tail -f" in line and "never `tail -f`" not in line:
+            fail(f"kj-1vg.5: {path.relative_to(ROOT)} mentions `tail -f` other than to forbid it: {line.strip()[:80]}")
+
 for w in warns:
     print(f"  warn  {w}")
 for f in fails:

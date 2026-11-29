@@ -3,12 +3,17 @@
 
   koujou-allowlist.py write   add the factory's allow-list to .claude/settings.json (merged into one that exists)
   koujou-allowlist.py check   exit 0 when the settings parse and have an allow-list, 1 with the reason
+  koujou-allowlist.py trust   print how to trust the workspace when Claude Code has not (init); always exit 0
 
 Headless Claude Code ignores a settings file it cannot parse, without a word, and `--permission-mode dontAsk` then
 denies every tool the allow-list would have allowed: a typo stops a whole pass. So `check` runs before the first
-pass. Nothing here ever bypasses permissions. Standard library only."""
+pass. A workspace Claude Code has not trusted loses its allow-list too ("Ignoring N permissions.allow entries"), so
+`check` also reads the trust flag from ~/.claude.json ($CLAUDE_CONFIG_DIR/.claude.json when that is set). Nothing
+here ever bypasses permissions. Standard library only."""
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -62,6 +67,23 @@ def load(path):
     return s, None
 
 
+def untrusted():
+    """None when Claude Code has accepted the trust dialog for this repository, else how to fix it."""
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    top = r.stdout.strip() if r.returncode == 0 else os.getcwd()
+    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+    try:
+        projects = json.loads(cfg.read_text()).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        projects = {}
+    for key in dict.fromkeys((top, os.path.realpath(top))):
+        p = projects.get(key) if isinstance(projects, dict) else None
+        if isinstance(p, dict) and p.get("hasTrustDialogAccepted") is True:
+            return None
+    return (f"Claude Code has not trusted {top}, so headless runs ignore its allow-list: open Claude Code there once "
+            f"and accept the trust prompt, or set projects[\"{top}\"].hasTrustDialogAccepted to true in {cfg}")
+
+
 def check():
     s, err = load(SETTINGS)
     if err:
@@ -78,6 +100,9 @@ def check():
         return fail(f"{SETTINGS}: every allow rule must be a non-empty string")
     if perms.get("defaultMode") == "bypassPermissions" or s.get("defaultMode") == "bypassPermissions":
         return fail(f"{SETTINGS} bypasses permissions; the factory never runs that way")
+    why = untrusted()
+    if why:
+        return fail(why)
     print(f"ok    {SETTINGS}: {len(allow)} allow rules")
     return 0
 
@@ -118,6 +143,10 @@ def fail(reason):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "trust":
+        why = untrusted()
+        print(f"  note  {why}" if why else "  ok    Claude Code trusts this workspace")
+        sys.exit(0)
     if cmd not in ("write", "check"):
         print("usage: koujou allowlist check")
         sys.exit(2)

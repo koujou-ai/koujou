@@ -2,8 +2,21 @@
 # Tier 1: the koujou command line against real beads in a throwaway directory. No model.
 . "$(dirname "$0")/../lib/expect.sh"; . "$(dirname "$0")/../lib/todo.sh"
 command -v bd >/dev/null 2>&1 || { echo "  skip  bd (beads) is not installed"; exit 0; }
+only_sections "$0"   # KOUJOU_CHECK=<regex>: only the sections its checks need (kj-1vg.3)
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 export KOUJOU_STATE="$WORK/state"   # never the real ~/.koujou: init adds every project it sets up to the board
+# never the owner's ~/.claude.json (Claude Code reads $CLAUDE_CONFIG_DIR/.claude.json), nor desktop notifications
+export CLAUDE_CONFIG_DIR="$WORK/claude-config" KOUJOU_NOTIFY=log
+trust() { python3 - "$CLAUDE_CONFIG_DIR/.claude.json" "$@" <<'PY'
+import json, os, sys
+p = sys.argv[1]; os.makedirs(os.path.dirname(p), exist_ok=True)
+try: c = json.load(open(p))
+except (OSError, ValueError): c = {}
+for d in sys.argv[2:]:
+    c.setdefault("projects", {}).setdefault(os.path.realpath(d), {})["hasTrustDialogAccepted"] = True
+json.dump(c, open(p, "w"))
+PY
+}
 
 echo "  koujou init / doctor"
 mkdir "$WORK/new" && cd "$WORK/new" && git init -q -b main
@@ -488,7 +501,7 @@ check "kj-vfd: reported --outcome withdrawn logs a continued agent that was not 
 echo "  kj-po8.4: the allow-list, pinning and the loosening check"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
 export KOUJOU_STATE="$WORK/pin-state"
-AL="$WORK/allow"; mkdir "$AL" && cd "$AL" && git init -q -b main
+AL="$WORK/allow"; mkdir "$AL" && cd "$AL" && git init -q -b main && trust "$AL"
 printf '# Factory profile\n\n## Commands\n\n| Purpose | Command |\n|---|---|\n| Gate | `npm run lint && npm test` |\n' > FACTORY.md
 "$K" init >/dev/null 2>&1
 check "kj-po8.4: init writes an allow-list for the factory and the profile's gate, never bypassing" python3 -c 'import json; s=json.load(open(".claude/settings.json")); a=s["permissions"]["allow"]; assert all(r in a for r in ["Bash(git *)","Bash(gh *)","Bash(bd *)","Bash(koujou *)","Edit(/**)","Bash(npm test *)","Bash(npm run lint *)"]), a; assert "bypass" not in json.dumps(s); assert "bd prime" in json.dumps(s)'
@@ -563,7 +576,7 @@ check "kj-po8.3: ship holds the epic branch while a one-way decision is open" ba
 check "kj-po8.3: release refuses a bead that is not a one-way hold" bash -c '! "$0" release "$1"' "$K" "$real"
 check "kj-po8.3: release lifts the hold: gate resolved, decision closed, the ship would merge" bash -c '"$0" release "$1" >/dev/null && bd show "$1" --json | python3 -c "import json,sys; d=json.load(sys.stdin)[0]; assert d[\"status\"]==\"closed\" and d[\"metadata\"][\"released_at\"], d" && test "$(bd gate list --json | python3 -c "import json,sys; print(len(json.load(sys.stdin)))")" = 1 && "$0" ship --branch "factory/$2" --no-gate --dry-run | grep -q "would: merge"' "$K" "$ow" "$oep"
 mkdir -p "$WORK/notifybin"; printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s/osascript.args"\n' "$WORK" > "$WORK/notifybin/osascript"; chmod +x "$WORK/notifybin/osascript"
-check "kj-po8.3: notify logs the title and message and shows them with osascript" bash -c 'PATH="$0:$PATH" KOUJOU_STATE="$1/nstate" "$2" notify "proj: needs you" "maps key — then: koujou supply ow-1" && grep -q "	proj: needs you	maps key — then: koujou supply ow-1$" "$1/nstate/notifications.log" && grep -q "proj: needs you|maps key" "$1/osascript.args"' "$WORK/notifybin" "$WORK" "$K"
+check "kj-po8.3: notify logs the title and message and shows them with osascript" bash -c 'PATH="$0:$PATH" KOUJOU_NOTIFY= KOUJOU_STATE="$1/nstate" "$2" notify "proj: needs you" "maps key — then: koujou supply ow-1" && grep -q "	proj: needs you	maps key — then: koujou supply ow-1$" "$1/nstate/notifications.log" && grep -q "proj: needs you|maps key" "$1/osascript.args"' "$WORK/notifybin" "$WORK" "$K"
 printf '#!/bin/bash\nexit 1\n' > "$WORK/notifybin/osascript"
 check "kj-po8.3: notify never fails the caller (osascript failing, state not writable)" bash -c 'PATH="$0:$PATH" KOUJOU_STATE="$1/nstate" "$2" notify "t" "m" && touch "$1/afile" && PATH="$0:$PATH" KOUJOU_STATE="$1/afile/x" "$2" notify "t" "m" && test "$(wc -l < "$1/nstate/notifications.log")" -eq 2' "$WORK/notifybin" "$WORK" "$K"
 
@@ -639,7 +652,7 @@ unset KOUJOU_STATE
 echo "  koujou loop (kj-po8.2): the driver, with a fake claude"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
 LP="$WORK/loop"; FC="$WORK/fakeclaude"; mkdir -p "$LP" "$FC/bin" && cd "$LP" && git init -q -b main && bd init --non-interactive --skip-agents --prefix lp >/dev/null 2>&1
-python3 "$TESTS_DIR/../bin/koujou-allowlist.py" write >/dev/null  # the driver starts no pass without a valid allow-list (kj-po8.4)
+python3 "$TESTS_DIR/../bin/koujou-allowlist.py" write >/dev/null; trust "$LP"  # the driver starts no pass without a valid allow-list (kj-po8.4)
 lep=$(bd create "loop epic" -t epic --silent); bd update "$lep" -s in_progress --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null
 bd create "a task of the loop epic" -t task --parent "$lep" --silent >/dev/null   # an approved epic with work, as koujou next needs
 # The fake claude plays $FC/<n>.json (its stdout) for its n-th call, after running $FC/<n>.sh and sleeping $FC/<n>.sleep
@@ -810,5 +823,91 @@ for need in ["koujou loop start --epic", "--queue", "koujou approve", "koujou su
 assert len(s.split()) <= 250, len(s.split())' "$RD"
 check "kj-07q.1: the README no longer says the factory merges on the owner's approval" bash -c '! grep -q -i -e "merges when you approve" -e "merge with your approval" -e "Approve, and the factory merges it" "$0"' "$RD"
 check "kj-07q.1: the pull request bullet, the /factory-ship row and step 5 each say the factory merges once the pull request is mergeable" bash -c 'grep "^\* \*\*Ships by pull request:\*\*" "$0" | grep -q "mergeable" && grep "^| ./factory-ship. |" "$0" | grep -q "mergeable" && grep "^\*\*5\. It ships\.\*\*" "$0" | grep -q "mergeable"' "$RD"
+
+
+echo "  trivial work stops paying for the whole run (kj-1vg)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/state-direct"
+DR="$WORK/direct"; mkdir "$DR" && cd "$DR" && git init -q -b main && bd init --non-interactive --skip-agents --prefix dr >/dev/null 2>&1; trust "$DR"
+dstep() { "$K" next "$@" --json | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['step'], ' '.join(r['ready']))"; }
+de=$(bd create "Fix a README sentence" -t epic -p 1 --silent); bd update "$de" --set-metadata lane=direct >/dev/null
+check "kj-1vg.1: an epic sized Direct (lane=direct) is the direct step, with no plan approval and no tasks, itself ready" test "$(dstep $de)" = "direct $de"
+check "kj-1vg.1: next --queue lists the Direct epic though no plan was approved" bash -c '"$0" next --queue --json | python3 -c "import json,sys; assert [(r[\"epic\"], r[\"step\"]) for r in json.load(sys.stdin)]==[(sys.argv[1], \"direct\")]" "$1"' "$K" $de
+dg=$(bd gate create --blocks $de --reason "Waiting on the user: access" 2>/dev/null | sed -n 's/.*Created gate \([^ ]*\).*/\1/p')
+check "kj-1vg.1: a Direct epic behind a gate is blocked, naming it" bash -c '[ -n "$1" ] && "$0" next "$2" | grep -q "^blocked: .*$1"' "$K" "$dg" $de
+bd gate resolve $dg >/dev/null 2>&1 || bd close $dg >/dev/null
+bd update $de --set-metadata shipped_at=2026-11-29T00:00:00Z >/dev/null
+check "kj-1vg.1: a shipped Direct epic is done, with no retro step" test "$(dstep $de)" = "done "
+# the loop driver runs a pass on a Direct epic (it is not parked as awaiting approval) and DONE ends it
+dl=$(bd create "Another sentence" -t epic --silent); bd update "$dl" --set-metadata lane=direct >/dev/null
+python3 "$TESTS_DIR/../bin/koujou-allowlist.py" write >/dev/null
+script "$(mark DONE "$dl")"
+(export KOUJOU_CLAUDE="$FC/bin/claude" KOUJOU_LOOP_NO_AWAKE=1; PATH="$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$dl" --foreground > "$WORK/dloop.out" 2>&1; echo $? > "$WORK/dloop.rc")
+check "kj-1vg.1: the loop runs a headless pass on a Direct epic (step direct) and ends on its DONE" bash -c '[ "$(cat "$0/count")" = 1 ] && [ "$(cat "$1")" = 0 ] && head -1 "$0/args" | grep -q "^-p /factory-run $2 --headless" && grep -q "(step: direct)" "$3"' "$FC" "$WORK/dloop.rc" "$dl" "$WORK/dloop.out"
+
+# koujou ship runs the profile's Fast gate for a Markdown-only diff, the full gate otherwise
+FG="$WORK/fastgate"; mkdir "$FG" && cd "$FG" && git init -q -b main
+printf '# P\n\n| Purpose | Command |\n|---|---|\n| Gate | `touch full-ran` |\n| Fast gate | `touch fast-ran` |\n\n## Git policy\n- Base branch: `main`\n- Push: never (no remote)\n- Integration: local merge into base\n' > FACTORY.md
+printf 'full-ran\nfast-ran\n' > .gitignore; echo '# R' > README.md; echo 'x' > code.sh
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm base
+git worktree add -q -b docs "$WORK/fg-docs" && echo 'more' >> "$WORK/fg-docs/README.md" && git -C "$WORK/fg-docs" -c user.name=t -c user.email=t@example.test commit -qam "docs only"
+git worktree add -q -b code "$WORK/fg-code" && echo 'y' >> "$WORK/fg-code/code.sh" && echo 'more' >> "$WORK/fg-code/README.md" && git -C "$WORK/fg-code" -c user.name=t -c user.email=t@example.test commit -qam "code and docs"
+check "kj-1vg.2: ship --dry-run on a Markdown-only diff would run the Fast gate" bash -c '"$0" ship --branch docs --dry-run | grep -q "would: run the gate: touch fast-ran"' "$K"
+check "kj-1vg.2: ship --dry-run on a diff with code would run the full gate" bash -c '"$0" ship --branch code --dry-run | grep -q "would: run the gate: touch full-ran"' "$K"
+check "kj-1vg.2: ship of a Markdown-only branch runs only the Fast gate, where the branch is checked out, then merges" bash -c '"$0" ship --branch docs | grep -q "merged docs into main" && test -e "$1/fast-ran" && test ! -e "$1/full-ran"' "$K" "$WORK/fg-docs"
+sed -i.bak '/Fast gate/d' FACTORY.md && rm -f FACTORY.md.bak && git -c user.name=t -c user.email=t@example.test commit -qam "no fast gate"
+git worktree add -q -b docs2 "$WORK/fg-docs2" && echo 'again' >> "$WORK/fg-docs2/README.md" && git -C "$WORK/fg-docs2" -c user.name=t -c user.email=t@example.test commit -qam "docs again"
+check "kj-1vg.2: with no Fast gate row a Markdown-only diff runs the full gate" bash -c '"$0" ship --branch docs2 --dry-run | grep -q "would: run the gate: touch full-ran"' "$K"
+unset KOUJOU_STATE
+
+echo "  fixes from the loop run on koujou itself (kj-1vg)"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/kj1vg-state"
+# KOUJOU_CHECK runs only the sections its checks need; a section a kept one leans on runs too, and a failing filtered
+# run runs every section before it fails
+SX="$WORK/sections"; mkdir -p "$SX" && cd "$SX"
+cat > "$SX/t.sh" <<SH
+. "$TESTS_DIR/lib/expect.sh"; only_sections "\$0"
+M="$SX"
+echo "  one"
+cd "\$M"
+X=1
+echo "  two"
+cd "\$M"
+touch "\$M/two-ran"; check "other" true
+echo "  three"
+cd "\$M"
+check "probe uses one" test "\$X" = 1
+echo "  four"
+cd "\$M"
+check "probe needs two's file" test -e "\$M/two-ran"
+echo "  five"
+cd "\$M"
+check "probe fails" false
+
+finish
+SH
+check "kj-1vg.3: a filtered run skips sections with no matching check, keeping one whose variable a kept section uses" bash -c 'o=$(KOUJOU_CHECK="uses one" bash "$0/t.sh") && echo "$o" | grep -q "ok    probe uses one" && test ! -e "$0/two-ran" && ! echo "$o" | grep -q "  two"' "$SX"
+check "kj-1vg.3: a filtered run that fails runs every section before it counts (a dependency the reading missed)" bash -c 'rm -f "$0/two-ran"; o=$(KOUJOU_CHECK="needs two" bash "$0/t.sh") && echo "$o" | grep -q "running every section" && echo "$o" | grep -q "ok    probe needs two"' "$SX"
+check "kj-1vg.3: a check that fails in every section still fails" bash -c '! KOUJOU_CHECK="probe fails" bash "$0/t.sh" >/dev/null' "$SX"
+# headless claude drops the allow-list of a workspace it has not trusted; check and init say so
+TR="$WORK/trusty"; mkdir "$TR" && cd "$TR" && git init -q -b main && "$K" init >/dev/null 2>&1
+check "kj-1vg.6: allowlist check fails a workspace Claude Code has not trusted, saying how to trust it" bash -c 'o=$("$0" allowlist check); test $? = 1 && echo "$o" | grep -q "not trusted" && echo "$o" | grep -q "hasTrustDialogAccepted" && echo "$o" | grep -q "$1/.claude.json"' "$K" "$CLAUDE_CONFIG_DIR"
+check "kj-1vg.6: init notes an untrusted workspace" bash -c '"$0" init 2>&1 | grep -q "note .*not trusted"' "$K"
+trust "$TR"
+check "kj-1vg.6: once trusted (\$CLAUDE_CONFIG_DIR/.claude.json), allowlist check passes and init is quiet about it" bash -c '"$0" allowlist check | grep -q "allow rules" && ! "$0" init 2>&1 | grep -q "not trusted"' "$K"
+NB="$WORK/kj1vg-bin"; mkdir -p "$NB"; printf '#!/bin/bash\necho called >> "%s/osascript.calls"\n' "$WORK" > "$NB/osascript"; chmod +x "$NB/osascript"
+check "kj-1vg.6: with KOUJOU_NOTIFY=log (set for every test) notify writes the log and shows no desktop notification" bash -c 'PATH="$0:$PATH" "$1" notify "t" "m" && grep -q "	t	m$" "$KOUJOU_STATE/notifications.log" && test ! -e "$2/osascript.calls" && test "$KOUJOU_NOTIFY" = log' "$NB" "$K" "$WORK"
+# koujou loop status re-reads the step while a pass runs, instead of the one from the pass's start
+"$K" loop status >/dev/null 2>&1; LD=$(echo "$KOUJOU_STATE"/loop/*)
+printf '{"status": "pass running", "epic": "tr-1", "step": "awaiting-approval", "started": "2026-11-29T00:00:00Z"}' > "$LD/state.json"
+printf '{"pid": %s}' $$ > "$LD/lock"; printf '#!/bin/bash\necho %s\n' "'{\"epic\": \"tr-1\", \"step\": \"wave\", \"detail\": \"2 ready\"}'" > "$NB/next"; chmod +x "$NB/next"
+check "kj-1vg.7: loop status shows a running pass's current step, and the one it began at" bash -c 'o=$(KOUJOU_NEXT="$1/next" "$0" loop status); echo "$o" | grep -q "^epic: tr-1  step: wave  (2 ready)  \[pass began at: awaiting-approval\]"' "$K" "$NB"
+rm -f "$LD/lock"
+# approve commits the plan on the epic worktree even when the pass has not committed (or added) it yet
+AP="$WORK/approve"; mkdir "$AP" && cd "$AP" && git init -q -b main && bd init --non-interactive --skip-agents --prefix ap >/dev/null 2>&1
+git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m base
+ae=$(bd create "an epic planned headless" -t epic --silent)
+git worktree add -q -b "factory/$ae" "$WORK/approve-epic" && mkdir -p "$WORK/approve-epic/docs/factory/y" && printf -- '---\nstatus: draft\n---\n# R\n' > "$WORK/approve-epic/docs/factory/y/requirements.md"
+bd update "$ae" --spec-id docs/factory/y/requirements.md >/dev/null 2>&1 || bd update "$ae" --set-metadata spec_id=docs/factory/y/requirements.md >/dev/null
+check "kj-fb7: approve commits a plan the epic worktree has not added to git yet" bash -c 'git -C "$2" config user.name t; git -C "$2" config user.email t@example.test; "$0" approve "$1" >/dev/null 2>&1; git -C "$2" log -1 --format=%s | grep -q "Plan approved ($1" && git -C "$2" show HEAD:docs/factory/y/requirements.md | grep -qx "status: approved"' "$K" "$ae" "$WORK/approve-epic"
 
 finish
