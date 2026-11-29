@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — trivial work stops paying for the whole run: Direct in the loop, a gate scoped to the diff (kj-1vg.1, .2, .4, .5)
+
+- **Changed:** `koujou next` returns `direct` for a bead marked `lane=direct` at intake (factory-plan sizes docs-only and few-line work Direct), with no plan approval, and `--queue` lists it; the headless pass makes the change itself and ships it with `koujou ship --bead`, no agents, ending `DONE`. `koujou ship` runs the profile's new `Fast gate` row when the diff against the base is Markdown only (koujou's: `tests/run.sh static`; CI runs the rest). factory-run runs the full gate once per epic on the assembled branch, not per landing (a landing is checked by its acceptance tests and the Fast gate), takes the base's CI run as the baseline, and never `tail -f`s a background gate. Documentation criteria are a validator's read, not CLI checks.
+- **Why:** the first `koujou loop` run on koujou itself, a README edit (kj-07q), took 79 minutes: 59 were test runs or waits on them (a baseline gate, accept, accept --red, accept again, accept --parent, two `timeout … tail -f` waits, a gate per landing and a fourth full gate at ship), 5 were agents.
+- **Expected effect:** the same README change runs through the loop in about 5–12 minutes: one pass, no agent, the static tier as its gate. Words: 35942 → about 36180, inside the margin.
+
 ## 2026-11-29 — koujou / kj-07q (retro)
 
 - **bin/koujou** (`koujou ship`): the profile merges locally only when the Push value itself says `never`, `none` or `no remote`, not when the word "never" appears anywhere in the line; the gate is the first command of the Gate row; a Commands cell that starts with "none" has no command — because on koujou's own profile `koujou ship --dry-run` read "`origin` (…). Task branches are never pushed." as no remote, took `tests/run.sh setups` (the row's second command) as the gate and `koujou link` (quoted in a Deploy cell that says "none") as the deploy command; run for real it would have merged the epic into the owner's checkout behind a partial gate, so the pass shipped by hand (kj-jrh). Three checks named `kj-jrh` hold it, with koujou's own `FACTORY.md` as the fixture. Expected effect: the next epic on koujou ships with `koujou ship`, with no hand-run push, pull request or merge.

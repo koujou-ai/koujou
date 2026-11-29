@@ -9,13 +9,14 @@
 
 ## Commands
 
-Run from `<dir>` unless noted. "Gate" is the full set that must pass before any task is accepted. A repo with several packages has one gate row per package, and a task runs the gates of the packages it touches.
+Run from `<dir>` unless noted. "Gate" is the full set, run once per epic on the assembled branch; "Fast gate" what a task landing, and a Markdown-only change, runs instead. A repo with several packages has one gate row per package, and a task runs the gates of the packages it touches.
 
 | Purpose | Command |
 |---|---|
 | Install | `<...>` |
 | Local services | `<... or none>` |
 | Gate | `<lint && typecheck && test && build>` |
+| Fast gate | `<optional: the checks a Markdown-only change can break (links, docs lint), seconds; CI runs the rest>` |
 | Run locally | `<...>` → `<url>` |
 | Worktree setup | `<what a fresh worktree needs before the gate can run: install, env files to copy, and what must differ per worktree so parallel runs do not collide: port, database name or table prefix>` |
 | CI build environment | `<where the deployed build is made and what it can reach at build time: e.g. "GitHub runner, no cloud credentials, no database; env: NODE_ENV=production, X=…">` |
