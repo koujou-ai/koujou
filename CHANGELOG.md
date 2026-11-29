@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — koujou / kj-07q (retro)
+
+- **bin/koujou** (`koujou ship`): the profile merges locally only when the Push value itself says `never`, `none` or `no remote`, not when the word "never" appears anywhere in the line; the gate is the first command of the Gate row; a Commands cell that starts with "none" has no command — because on koujou's own profile `koujou ship --dry-run` read "`origin` (…). Task branches are never pushed." as no remote, took `tests/run.sh setups` (the row's second command) as the gate and `koujou link` (quoted in a Deploy cell that says "none") as the deploy command; run for real it would have merged the epic into the owner's checkout behind a partial gate, so the pass shipped by hand (kj-jrh). Three checks named `kj-jrh` hold it, with koujou's own `FACTORY.md` as the fixture. Expected effect: the next epic on koujou ships with `koujou ship`, with no hand-run push, pull request or merge.
+- **FACTORY.md** (Lessons): a documentation-only change is done Direct until kj-1vg lands; one suite at a time on this machine; a sentence taken from a design document about what the loop does is checked against the driver. Expected effect: the next small koujou change takes minutes, and no gate run is lost to a time limit.
+- **Earlier entries checked:** "koujou runs on its own factory": the loop delivered kj-07q with nobody past the plan approval (confirmed), in 1h37m against about 15 minutes by hand (slower; kj-1vg is the change aimed at it). "The README says how to run the factory without a chat": no evidence yet.
+
 ## 2026-11-29 — the README says how to run the factory without a chat (kj-07q)
 
 - **Changed:** `README.md` has a section, "Running without a chat", after "How a run goes": start the loop on an epic or the queue, the owner's three jobs (`koujou approve`, `supply`, `release`), where they are told (notifications and their log, the board, `koujou loop status` and `log`), how to stop it, and a link to `docs/design/loop.md`. The "Ships by pull request" bullet, the `/factory-ship` row and step 5 of "How a run goes" now say the factory merges the pull request once it is mergeable. Checks in `tests/cli/test_koujou.sh` hold both.
