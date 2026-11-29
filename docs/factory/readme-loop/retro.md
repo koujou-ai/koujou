@@ -39,8 +39,9 @@ Nothing was removed. No skill or worker file changed, so the words count is as i
 ## Friction in this retro
 
 - The retro's first check run was stopped by the shell's time limit: another session was running two full suites, and a ten-minute run became more than twenty. Now a line in the profile's lessons.
+- The loosening check is not on the headless allow-list, so a retro at the end of a loop cannot ship its own change (kj-pxd, filed).
 - Scratch folders under `.factory-worktrees/koujou/_scratch` are still there: `rm` is not on the headless allow-list.
 
 ## Proposals waiting for the owner
 
-None. `scripts/loosening-check.sh` result is in the pull request.
+This retro's own pull request. `scripts/loosening-check.sh` could not be run: the headless allow-list denies it (kj-pxd), and the check, not the author, decides whether a retro's change may merge by itself. The change touches no skill, worker or protected section (`bin/koujou`, a test, `FACTORY.md`, `CHANGELOG.md`, this file), so it is expected to pass: run `scripts/loosening-check.sh origin/main retro/koujou-kj-07q` and merge.
