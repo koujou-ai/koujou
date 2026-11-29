@@ -843,6 +843,36 @@ al=$(newepic "an epic told by log"); osa "Approve"; script "$(mark AWAITING-APPR
 PATH="$OSA:$FC/bin:$PATH" KOUJOU_NOTIFY=log KOUJOU_LOOP_IDLE_HOURS=0 "$K" loop start --epic "$al" --foreground >/dev/null 2>&1
 PATH="$OSA:$PATH" KOUJOU_NOTIFY=log "$K" ask "$al" > "$WORK/asklog.out" 2>&1
 check "kj-0x4: with KOUJOU_NOTIFY=log no osascript runs; the log line and koujou ask print the exact command" bash -c 'test ! -e "$0/calls" && grep -q "$1 parked.*Answer: koujou approve $1" "$2/notifications.log" && grep -q "Answer: koujou approve $1" "$3" && ! bd show "$1" --json | grep -q plan_approved_at' "$OSA" "$al" "$KOUJOU_STATE" "$WORK/asklog.out"
+
+# WAIT on a run gh cannot watch from here (Orbitary: the tracker repo is the project, the runs are in the code repo)
+GH="$WORK/gh2"; mkdir -p "$GH"   # a fake gh: the runs live in acme/prod; without -R acme/prod it answers Not Found at once
+cat > "$GH/gh" <<'SH'
+#!/bin/bash
+echo "$*" >> "$(dirname "$0")/args"
+case "$1 $2" in
+  "run watch") [[ " $* " == *" -R acme/prod "* ]] && exit 0; echo "HTTP 404: Not Found (repos/acme/tracker/actions/runs/$3)" >&2; exit 1;;
+  "run view") [[ " $* " == *" -R acme/prod "* && "$3" == 77 ]] && { echo '{"status":"in_progress","conclusion":""}'; exit 0; }
+              [[ "$3" == 55 ]] && { echo '{"status":"completed","conclusion":"success"}'; exit 0; }; echo "Not Found" >&2; exit 1;;
+esac
+SH
+chmod +x "$GH/gh"; ghloop() { rm -f "$GH/args"; PATH="$GH:$FC/bin:$PATH" KOUJOU_LOOP_IDLE_HOURS=0 KOUJOU_LOOP_WAIT_SLEEP=1 timeout 60 "$K" loop start --epic "$lep" --foreground > "$WORK/gh.out" 2>&1; echo $? > "$WORK/gh.rc"; }
+mkdir -p packages/prod && git -C packages/prod init -q && git -C packages/prod remote add origin git@github.com:acme/prod.git
+script "$(mark WAIT "$lep" '{"kind":"ci","id":"77"}')" "$(mark DONE "$lep")"; ghloop
+check "kj-0x4: WAIT on a run in the code repository under the project finds that repository and watches it there (-R)" bash -c 'grep -qx "run watch 77 -R acme/prod" "$0/args" && [ "$(cat "$1/count")" = 2 ]' "$GH" "$FC"
+rm -rf packages
+script "$(mark WAIT "$lep" '{"kind":"ci","id":"99","repo":"acme/prod"}')" "$(mark DONE "$lep")"; ghloop
+check "kj-0x4: WAIT carries the run's repository (wait.repo), passed to gh as -R" bash -c 'head -1 "$0/args" | grep -qx "run watch 99 -R acme/prod" && [ "$(cat "$1/count")" = 2 ] && python3 -c "import json,sys; assert \"repo\" in json.load(open(sys.argv[1]))[\"properties\"][\"wait\"][\"properties\"]" "$2"' "$GH" "$FC" "$TESTS_DIR/../skills/factory-run/marker.schema.json"
+script "$(mark WAIT "$lep" '{"kind":"ci","id":"55"}')" "$(mark DONE "$lep")"; ghloop
+check "kj-0x4: a run gh cannot watch but has finished (gh run view) goes on to the next pass without backing off" bash -c 'grep -q "run view 55" "$0/args" && [ "$(cat "$1/count")" = 2 ] && ! grep -q "wait failed" "$2"/loop/*/log' "$GH" "$FC" "$KOUJOU_STATE"
+w=$(mark WAIT "$lep" '{"kind":"ci","id":"88"}'); script "$w" "$w" "$w" "$w" "$w" "$w" "$(mark DONE "$lep")"; s0=$SECONDS; ghloop
+check "kj-0x4: a WAIT whose run gh cannot watch backs off and parks after 3 in a row, never a pass per failure" bash -c '[ "$(cat "$0/count")" = 3 ] && [ "$3" -ge 3 ] && [ "$(grep -c "wait failed" "$1"/loop/*/log)" = 3 ] && grep -q "cannot watch ci run 88" "$1"/loop/*/parked.json && grep -q "koujou loop resume" "$1/notifications.log"' "$FC" "$KOUJOU_STATE" "$WORK/gh.rc" "$((SECONDS - s0))"
+
+# a park whose question was answered elsewhere is dropped: the named bead approved or closed, or the epic closed
+sp=$(newepic "an epic parked on another's plan"); sq=$(newepic "the plan it waited on"); sb=$(newepic "an epic parked on a blocker"); sx=$(bd create "the blocker" -t task --silent)
+bd update "$sq" --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null; bd close "$sx" -r done >/dev/null
+"$K" loop status >/dev/null 2>&1; printf '{"%s": {"marker": "AWAITING-APPROVAL", "arg": "%s", "why": "AWAITING-APPROVAL %s"}, "%s": {"marker": "BLOCKED", "arg": "%s", "why": "BLOCKED %s"}, "%s": {"marker": "STOP", "arg": "over budget", "why": "STOP over budget"}}' "$sp" "$sq" "$sq" "$sb" "$sx" "$sx" "$lep" > "$(loopd)/parked.json"
+"$K" loop status > "$WORK/stale.status" 2>&1
+check "kj-5ch: a park whose named bead was approved or closed is dropped; loop status no longer shows it" bash -c 'grep -A3 "^parked:" "$0" | grep -q "$3: STOP" && ! grep -q "$1:" "$0" && ! grep -q "$2:" "$0" && ! grep -q "$1" "$4/parked.json"' "$WORK/stale.status" "$sp" "$sb" "$lep" "$(loopd)"
 unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_POLL_SECONDS
 
 

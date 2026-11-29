@@ -307,7 +307,7 @@ All state is in beads and git, so a run can be picked up in a new session: `bd s
 | Cut point | Final message |
 |---|---|
 | A build wave fully landed or parked, more to do; or the context is getting full (state saved in beads first) | `{"marker": "CONTINUE", "arg": "<epic>"}` |
-| Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>"}}` |
+| Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>", "repo": "<owner/name if the run is in another repository>"}}` |
 | The plan is not approved | `{"marker": "AWAITING-APPROVAL", "arg": "<epic>"}` |
 | A blocker, and no ready task left in the epic | `{"marker": "BLOCKED", "arg": "<bead>"}` |
 | Shipped and the retro done (Direct: shipped) | `{"marker": "DONE", "arg": "<epic>"}` |

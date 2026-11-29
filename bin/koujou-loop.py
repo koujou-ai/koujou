@@ -116,6 +116,7 @@ class Loop:
         self.factory, self.idle_hours = factory, idle_hours
         self.passes, self.failures, self.proc, self.awake = 0, {}, None, False
         self.idle_since, self.idle_said, self.can_wait, self.want_awake = None, None, False, False
+        self.run_repos, self.wait_fails = {}, {}
 
     # --- lock, STOP, state -------------------------------------------------------------------------------------------
     def lock(self):
@@ -167,6 +168,23 @@ class Loop:
                              stderr=subprocess.DEVNULL, start_new_session=True, cwd=str(project()))
         else:
             self.notify(f"koujou loop: {epic} parked", msg)
+
+    def prune(self):
+        """Drop a park whose question is answered though koujou next cannot see it: the epic is closed, or the bead the
+        marker named (another epic's plan, a blocker) is approved or closed. Orbitary kept "AWAITING-APPROVAL orb-eqcf"
+        parked long after orb-eqcf was approved, built and shipped."""
+        p = self.parked()
+        for epic, v in list(p.items()):
+            mk, arg = str(v.get("marker") or v.get("kind") or "").upper(), str(v.get("arg") or "")
+            if bead(epic).get("status") == "closed":
+                p.pop(epic)
+                continue
+            if mk in ("AWAITING-APPROVAL", "BLOCKED") and arg and arg != epic and re.fullmatch(r"[\w.-]+", arg):
+                b = bead(arg)
+                if b.get("status") == "closed" or (mk == "AWAITING-APPROVAL" and (b.get("metadata") or {}).get("plan_approved_at")):
+                    p.pop(epic)
+        if p != self.parked():
+            write_json(self.d / "parked.json", p)
 
     def unpark(self, epic):
         p = self.parked()
@@ -269,6 +287,7 @@ class Loop:
 
     def pick(self):
         """(epic, step) to run a pass on, or (None, why) when there is nothing to do."""
+        self.prune()
         parked = self.parked()
         if self.queue:
             q = self.ask_next("--queue")
@@ -394,17 +413,74 @@ class Loop:
             return min(max(int(m.group(1)) - time.time() + 60, 60), 6 * 3600)
         return 900
 
+    def gh_watch(self, wid, repo):
+        """(exit code, seconds taken, stderr) of `gh run watch` on that run, in that repository when one is named."""
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(["gh", "run", "watch", wid, *(["-R", repo] if repo else [])], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=self.pass_seconds,
+                               cwd=str(project()))
+            return r.returncode, time.monotonic() - t0, " ".join((r.stderr or "").split())[:200]
+        except subprocess.TimeoutExpired:
+            return 0, time.monotonic() - t0, ""
+
+    def run_view(self, wid, repo):
+        """gh run view's {status, conclusion} for the run, or None when gh cannot see it there."""
+        r = subprocess.run(["gh", "run", "view", wid, *(["-R", repo] if repo else []), "--json", "status,conclusion"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=str(project()), timeout=60)
+        try:
+            got = json.loads(r.stdout) if r.returncode == 0 else None
+        except ValueError:
+            got = None
+        return got if isinstance(got, dict) else None
+
+    def find_run_repo(self, wid):
+        """The GitHub repository holding a run the project's own remote does not: a code repository kept apart from the
+        tracker (a git checkout under the project, as on a two-repository project), found by asking gh about each."""
+        top, slugs = project(), []
+        for dirpath, dirs, files in os.walk(top):
+            rel = pathlib.Path(dirpath).relative_to(top)
+            dirs[:] = [x for x in dirs if x not in (".git", "node_modules", ".beads", ".factory-worktrees") and len(rel.parts) < 3]
+            if rel.parts and (pathlib.Path(dirpath) / ".git").exists():
+                url = subprocess.run(["git", "-C", dirpath, "remote", "get-url", "origin"], capture_output=True, text=True).stdout
+                m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", url)
+                if m and m.group(1) not in slugs:
+                    slugs.append(m.group(1))
+        return next((slug for slug in slugs if self.run_view(wid, slug) is not None), None)
+
     def wait_for(self, w):
+        """Wait without the model. A run gh cannot watch (wrong repository, gone) is never answered by an immediate pass:
+        on a two-repository project every pass came back WAIT within seconds, 16 passes for nothing. Returns a reason to
+        park when the same run has failed to be watched KOUJOU_LOOP_WAIT_MAX (3) times in a row, else None."""
         kind, wid = (w or {}).get("kind"), str((w or {}).get("id") or "")
         if kind in ("ci", "deploy") and wid:
             if shutil.which("gh"):
-                say(f"waiting on {kind} run {wid} (gh run watch)")
+                repo = (w or {}).get("repo") or self.run_repos.get(wid)
+                say(f"waiting on {kind} run {wid} (gh run watch{' -R ' + repo if repo else ''})")
                 self.state(status=f"waiting on {kind} run {wid}")
-                try:
-                    subprocess.run(["gh", "run", "watch", wid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=self.pass_seconds, cwd=str(project()))
-                except subprocess.TimeoutExpired:
-                    pass
+                fast = env_f("KOUJOU_LOOP_WATCH_FAST", 10)
+                rc, took, err = self.gh_watch(wid, repo)
+                if rc and took < fast and not repo:
+                    repo = self.find_run_repo(wid)
+                    if repo:
+                        self.run_repos[wid] = repo
+                        say(f"{kind} run {wid} is in {repo}")
+                        rc, took, err = self.gh_watch(wid, repo)
+                if not (rc and took < fast):
+                    self.wait_fails.pop(wid, None)
+                    return None
+                v = self.run_view(wid, repo)
+                if v and v.get("status") == "completed":
+                    self.wait_fails.pop(wid, None)
+                    say(f"{kind} run {wid} has finished ({v.get('conclusion') or 'no conclusion'})")
+                    return None
+                n = self.wait_fails[wid] = self.wait_fails.get(wid, 0) + 1
+                why = f"gh run watch {wid} failed at once ({err or 'exit ' + str(rc)})"
+                self.log(epic=self.epic, marker=None, arg=why, duration_s=round(took, 1), result="wait failed", counted=False)
+                if n >= env_f("KOUJOU_LOOP_WAIT_MAX", 3):
+                    self.wait_fails.pop(wid, None)
+                    return f"cannot watch {kind} run {wid}: {why}"
+                self.sleep(min(env_f("KOUJOU_LOOP_WAIT_SLEEP", 60) * 2 ** (n - 1), 3600), f"{why}; backing off")
             else:
                 self.sleep(env_f("KOUJOU_LOOP_RETRY_SLEEP", 60), f"{kind} run {wid} (no gh to watch it)")
         elif kind == "time":
@@ -578,7 +654,11 @@ class Loop:
                 self.log(**base, marker=mk, arg=arg, result="continue")
             elif mk == "WAIT":
                 self.log(**base, marker=mk, arg=arg, wait=m.get("wait"), result="wait")
-                self.wait_for(m.get("wait"))
+                stuck = self.wait_for(m.get("wait"))
+                if stuck:
+                    self.park(epic, stuck, "STOP", stuck)  # lifted by koujou loop resume once the run can be watched
+                    if not self.queue and not self.wait_answer(f"{epic} is parked: {stuck}"):
+                        return 0
             elif mk in PARKING:
                 self.log(**base, marker=mk, arg=arg, result="parked")
                 self.park(epic, f"{mk} {arg}".strip(), mk, arg)
@@ -847,6 +927,7 @@ def start(args):
 
 def status(_):
     d = state_dir()
+    Loop(d).prune()  # a park whose question is answered is not shown (nor read by koujou next) any more
     pid = lock_pid(d)
     s = read_json(d / "state.json", {})
     if pid and alive(pid):
