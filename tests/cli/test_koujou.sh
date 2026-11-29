@@ -199,6 +199,21 @@ check "spawned --resumed marks the agent live without counting a run" bash -c 'n
 "$K" reported $r1 --all >/dev/null
 check "status --label with no label is a usage error" bash -c '"$0" status --label 2>&1 | grep -q "^usage"' "$K"
 check "a builder whose built_at is stamped is not live, without reported" bash -c '! "$0" status "$2" | grep -q "agent  $1"' "$K" $r1 $epic
+r2=$(bd create "brief task" -t task --parent $epic -d d --acceptance "- x" --silent)
+logof() { bd show "$1" --json | python3 -c "import json,sys; m=json.load(sys.stdin)[0]['metadata']; print(json.dumps(json.loads(m.get('agent_log') or '[]')))"; }
+check "kj-xfm.18: spawned --for stores the brief and status shows it under the live agent" bash -c '"$0" spawned "$1" --role builder --for "build the agent log, then test it" >/dev/null; "$0" status "$2" | grep -A1 "agent  $1 builder for" | grep -q "for: build the agent log, then test it"' "$K" $r2 $epic
+check "kj-xfm.18: agent_live keeps its role@time format beside the brief" bash -c 'bd show "$0" --json | python3 -c "import json,sys,re; m=json.load(sys.stdin)[0][\"metadata\"]; assert re.fullmatch(r\"builder@[0-9T:Z-]+\", m[\"agent_live\"]), m"' $r2
+check "kj-xfm.18: --for without --role is an error, and counts nothing" bash -c 'out=$("$0" spawned "$1" --for "x" 2>&1); [ $? != 0 ] && echo "$out" | grep -q "needs --role" && bd show "$1" --json | grep -q "\"agent_runs\": *1"' "$K" $r2
+check "kj-xfm.18: reported --outcome logs the agent with its role, brief, start, end and outcome" bash -c '"$0" reported "$1" --role builder --outcome blocked >/dev/null; '"$(declare -f logof)"'; logof "$1" | python3 -c "import json,sys; l=json.load(sys.stdin); assert len(l)==1 and l[0][\"role\"]==\"builder\" and l[0][\"outcome\"]==\"blocked\" and l[0][\"brief\"].startswith(\"build the agent log\") and l[0][\"start\"] and l[0][\"end\"], l"' "$K" $r2
+check "kj-xfm.18: an unknown --outcome is an error" bash -c '"$0" spawned "$1" --role reviewer >/dev/null; out=$("$0" reported "$1" --role reviewer --outcome maybe 2>&1); rc=$?; "$0" reported "$1" --role reviewer >/dev/null; [ $rc != 0 ] && echo "$out" | grep -q "outcome is one of"' "$K" $r2
+check "kj-xfm.18: reported without --outcome logs it as reported" bash -c "$(declare -f logof)"'; logof "$0" | python3 -c "import json,sys; l=json.load(sys.stdin); assert [e[\"outcome\"] for e in l]==[\"blocked\",\"reported\"], l"' $r2
+check "kj-xfm.18: a resumed agent keeps its brief, is logged once more as resumed, and is not counted as a run" bash -c 'n=$(bd show "$1" --json | python3 -c "import json,sys; print(json.load(sys.stdin)[0][\"metadata\"][\"agent_runs\"])"); "$0" spawned "$1" --role builder --resumed >/dev/null; "$0" status "$2" | grep -q "for: build the agent log"; "$0" reported "$1" --role builder --outcome done >/dev/null; m=$(bd show "$1" --json | python3 -c "import json,sys; print(json.load(sys.stdin)[0][\"metadata\"][\"agent_runs\"])"); [ "$n" = "$m" ] && '"$(declare -f logof)"'; logof "$1" | python3 -c "import json,sys; l=json.load(sys.stdin); assert len(l)==3 and l[2][\"resumed\"] and l[2][\"outcome\"]==\"done\" and not l[0].get(\"resumed\"), l"' "$K" $r2 $epic
+bd update $r2 --set-metadata agent_live=builder@$old --set-metadata built_at=$(date -u +%FT%TZ) >/dev/null
+check "kj-xfm.18: an agent ended by its stage stamp is logged once, however often it is rewritten" bash -c '"$0" spawned "$1" --role reviewer >/dev/null; "$0" reported "$1" --role reviewer >/dev/null; '"$(declare -f logof)"'; logof "$1" | python3 -c "import json,sys; l=json.load(sys.stdin); b=[e for e in l if e[\"outcome\"]==\"built\"]; assert len(b)==1 and len(l)==5, l"' "$K" $r2
+check "kj-xfm.18: times lists each finished agent with its outcome and brief" bash -c '"$0" times "$2" | grep -q "agents finished:" && "$0" times "$2" | grep "$1" | grep -q "builder .*blocked .*build the agent log"' "$K" $r2 $epic
+r3=$(bd create "old task" -t task --parent $epic -d d --acceptance "- x" --silent)
+bd update $r3 --set-metadata agent_live=reviewer@$(date -u +%FT%TZ),bogus >/dev/null
+check "kj-xfm.18: an old agent_live with no brief or log still reads, and reports into a new log" bash -c '"$0" status "$2" | grep -q "agent  $1 reviewer for" && "$0" reported "$1" --role reviewer >/dev/null && bd show "$1" --json | grep -q "agent_log.*reviewer"' "$K" $r3 $epic
 check "status shows what waits on the user and the machine" bash -c 'o=$("$0" status); echo "$o" | grep -q "^waiting on you:" && echo "$o" | grep -q "^machine:"' "$K"
 
 echo "  koujou board"
@@ -297,5 +312,156 @@ check "ship names the deploy command and does not run it unasked" grep -q "deplo
 nid=$("$K" direct start "Work that starts on the base" 2>/dev/null)
 check "direct start on the base branch makes a branch for the work" test "$(git branch --show-current)" = "direct/$nid"
 git checkout -q trunk
+
+echo "  koujou tidy"
+# Work ships while nobody updates the tracker (Orbitary: an issue shipped and stayed open, a merged set waited two days).
+K="$TESTS_DIR/../bin/koujou"
+mkdir -p "$WORK/tidy" && cd "$WORK/tidy" && git init -q -b main && git config user.name t && git config user.email t@example.test
+bd init --non-interactive --skip-agents --prefix ty >/dev/null 2>&1
+tmk() { bd create "$@" --silent; }
+mkdir -p "$WORK/tidybin"; printf '#!/bin/bash\nexit 1\n' > "$WORK/tidybin/gh"; chmod +x "$WORK/tidybin/gh"
+# Not stale: an open epic with an open child, a task in progress with a live agent, a closed task a commit names.
+lepic=$(tmk "Live epic" -t epic); lkid=$(tmk "Its open child" -t task --parent "$lepic")
+busy=$(tmk "Being built" -t task); bd update "$busy" -s in_progress --set-metadata agent_live="builder@$(date -u +%FT%TZ)" >/dev/null
+done1=$(tmk "Done and closed" -t task); bd close "$done1" -r done >/dev/null
+git commit -q --allow-empty -m "Finish the closed one ($done1)"
+check "kj-xfm.23: a clean project reports nothing" bash -c 'PATH="$1:$PATH" "$0" tidy | grep -qx "nothing looks stale"' "$K" "$WORK/tidybin"
+# 1. open, but a commit on the base branch names it
+shipped=$(tmk "Shipped by hand" -t task)
+git commit -q --allow-empty -m "Fix the export" -m "Closes $shipped."
+# 2. an epic whose children are all closed
+depic=$(tmk "Finished epic" -t epic); d1=$(tmk "a" -t task --parent "$depic"); d2=$(tmk "b" -t task --parent "$depic")
+bd close "$d1" "$d2" -r done >/dev/null
+# 3. in progress, no lease and no live agent
+gone=$(tmk "Abandoned claim" -t task); bd update "$gone" -s in_progress >/dev/null
+# 4. an awaiting-merge set whose pull request merged
+mepic=$(tmk "Merged epic" -t epic); m1=$(tmk "built" -t task --parent "$mepic"); bd update "$m1" -s in_progress --add-label factory:awaiting-merge >/dev/null
+# 5. covered by a task that is closed
+cover=$(tmk "Covering task" -t task); bd close "$cover" -r done >/dev/null
+covd=$(tmk "Covered issue" -t bug); bd update "$covd" --set-metadata covered_by="$cover" >/dev/null
+cat > "$WORK/tidybin/gh" <<GH
+#!/bin/bash
+[[ "\$*" == *"--head factory/$mepic"* ]] && echo '[{"number":9,"url":"https://example.test/pr/9","mergedAt":"2026-11-26T10:00:00Z"}]' || echo '[]'
+GH
+before=$(bd export --readonly | python3 -c 'import sys; print("".join(sorted(sys.stdin)))'); head=$(git rev-parse HEAD)
+PATH="$WORK/tidybin:$PATH" "$K" tidy > "$WORK/tidy.out" 2>&1
+after=$(bd export --readonly | python3 -c 'import sys; print("".join(sorted(sys.stdin)))')
+check "kj-xfm.23: an open bead named in a commit on the base branch is reported with the commit and a close command" bash -c 'grep -A3 "^$1 " "$0" | grep -q "commit on main: [0-9a-f]* Fix the export" && grep -A3 "^$1 " "$0" | grep -q "fix  bd close $1 -r"' "$WORK/tidy.out" "$shipped"
+check "kj-xfm.23: an epic whose children are all closed is reported" bash -c 'grep -A3 "^$1 " "$0" | grep -q "all 2 children closed" && grep -A3 "^$1 " "$0" | grep -q "fix  bd close $1"' "$WORK/tidy.out" "$depic"
+check "kj-xfm.23: an in-progress bead with no lease and no live agent is reported, with how long" bash -c 'grep -A3 "^$1 " "$0" | grep -q "no lease for [0-9]*m, no live agent" && grep -A3 "^$1 " "$0" | grep -q "fix  bd update $1 --status open"' "$WORK/tidy.out" "$gone"
+check "kj-xfm.23: an awaiting-merge set whose pull request merged is reported with the pull request" bash -c 'grep -A3 "^$1 " "$0" | grep -q "factory/$2 merged .*example.test/pr/9" && grep -A3 "^$1 " "$0" | grep -q "remove-label factory:awaiting-merge && bd close $1 $2"' "$WORK/tidy.out" "$m1" "$mepic"
+check "kj-xfm.23: a bead covered by a closed task is reported" bash -c 'grep -A3 "^$1 " "$0" | grep -q "covered by $2, which is closed"' "$WORK/tidy.out" "$covd" "$cover"
+check "kj-xfm.23: nothing else is reported (live agent, open child, closed bead, awaiting-merge set held to its PR only)" bash -c 'test "$(grep -c "^ty-" "$0")" = 5 && grep -q "^5 bead(s) look stale" "$0"' "$WORK/tidy.out"
+check "kj-xfm.23: tidy changes nothing (tracker and git identical before and after)" test "$before" = "$after" -a "$head" = "$(git rev-parse HEAD)" -a -z "$(git status --porcelain)"
+printf '#!/bin/bash\nexit 1\n' > "$WORK/tidybin/gh"
+check "kj-xfm.23: without a working gh the merged-set check is skipped with a note, and the rest still runs" bash -c 'o=$(PATH="$1:$PATH" "$0" tidy) && echo "$o" | grep -q "note: gh pr list failed for factory/" && echo "$o" | grep -q "^4 bead(s) look stale"' "$K" "$WORK/tidybin"
+mkdir -p "$WORK/tidycode" && (cd "$WORK/tidycode" && git init -q -b trunk && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m "Land $gone in the product repo")
+printf -- '- Base branch: `trunk`\n' > FACTORY.md
+check "kj-xfm.23: --repo reads the commits of another repository, on the base branch FACTORY.md names" bash -c 'PATH="$1:$PATH" "$0" tidy --repo "$2" | grep -A3 "^$3 " | grep -q "commit on trunk: .* Land $3"' "$K" "$WORK/tidybin" "$WORK/tidycode" "$gone"
+rm -f FACTORY.md
+# An epic branch held by its own worktree, a deploy that is a CI run on the base, and a live check after it.
+echo "  koujou ship (epic branch)"
+E="$WORK/epic"; mkdir "$E" && cd "$E" && git init -q -b main
+printf '# Factory profile\n\n| Purpose | Command |\n|---|---|\n| Gate | `test -f epic.txt && touch gate-ran` |\n| Deploy | merge to `main`: `.github/workflows/deploy.yml` deploys it |\n| Watch a deploy | `gh run watch <id> --exit-status` |\n\n## Git policy\n- Base branch: `main`\n- Merge: factory, as soon as the pull request is mergeable; method: merge.\n' > FACTORY.md
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "profile"; echo gate-ran >> .git/info/exclude
+git init -q --bare "$WORK/epic-origin.git" && git remote add origin "$WORK/epic-origin.git" && git push -q -u origin main
+git worktree add -q -b factory/ep-1 "$WORK/epic-wt" && cd "$WORK/epic-wt"
+mkdir -p .github/workflows && echo "on: push" > .github/workflows/deploy.yml && echo e > epic.txt && git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "Epic work"
+ehead=$(git rev-parse HEAD); cd "$E"; printf 'What changed for users.\n' > "$WORK/pr.md"
+mkdir -p "$WORK/ghepic"; cat > "$WORK/ghepic/gh" <<GH
+#!/bin/bash
+L="$WORK/ghe.log"; echo "\$*" >> "\$L"
+case "\$1 \$2" in
+  "pr create") echo "https://example.test/pr/11";;
+  "pr checks") echo "ci	pass"; [[ "\$*" == *--watch* && -n "\$GH_CHECKS_FAIL" ]] && exit 1; exit 0;;
+  "pr view") echo "feedc0de";;
+  "run list") n=\$(grep -c "^run list" "\$L"); [[ \$n -ge 2 ]] && echo 42; exit 0;;
+  "run watch") exit 0;;
+esac
+GH
+chmod +x "$WORK/ghepic/gh"
+check "ship --branch refuses a branch checked out nowhere unless its gate already passed (--no-gate)" bash -c 'git branch -q loose && ! "$0" ship --branch loose --dry-run >/dev/null 2>&1 && "$0" ship --branch loose --dry-run --no-gate | grep -q "push loose"' "$K"
+vc="$WORK/verify-count"
+GH_CHECKS_FAIL=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-red.out" 2>&1; red=$?
+check "kj-xfm.19: ship does not merge when the pull request's checks fail" bash -c 'test "$1" != 0 && grep -q "checks failed: not merged" "$0/ship-red.out" && ! grep -q "^pr merge" "$0/ghe.log"' "$WORK" "$red"
+: > "$WORK/ghe.log"
+KOUJOU_SHIP_POLL=0 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --title "Epic outcome" --body-file "$WORK/pr.md" \
+  --verify "echo verify >> $WORK/ghe.log; echo . >> $vc; test \$(wc -l < $vc) -ge 3" --verify-for 0.2 > "$WORK/ship-epic.out" 2>&1; rc=$?
+check "kj-xfm.19: ship --branch factory/<id> runs the gate in the epic worktree and opens the pull request with the body file" bash -c 'test "$1" = 0 && test -e "$0/epic-wt/gate-ran" && grep -q "^pr create --base main --head factory/ep-1 --title Epic outcome --body-file $0/pr.md" "$0/ghe.log"' "$WORK" "$rc"
+check "kj-xfm.19: ship waits for the checks, then merges at the head commit they passed on and deletes the remote branch" bash -c 'grep -q "^pr checks https://example.test/pr/11 --watch" "$0/ghe.log" && grep -q "^pr merge https://example.test/pr/11 --merge --match-head-commit $1" "$0/ghe.log" && test "$(grep -n "^pr checks.*--watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^pr merge" "$0/ghe.log" | cut -d: -f1)" && ! git ls-remote --heads origin | grep -q factory/ep-1' "$WORK" "$ehead"
+check "kj-xfm.19: ship watches the deploy run for the merge commit on the base, waiting for it to start" bash -c 'grep -q "^run list --branch main --commit feedc0de --workflow deploy.yml" "$0/ghe.log" && test "$(grep -c "^run list" "$0/ghe.log")" = 2 && grep -q "^run watch 42 --exit-status" "$0/ghe.log" && grep -q "deployed: run 42 passed" "$0/ship-epic.out"' "$WORK"
+check "kj-xfm.19: --verify runs after the deploy and passes on the third try" bash -c 'test "$(grep -n "^run watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^verify" "$0/ghe.log" | head -1 | cut -d: -f1)" && test "$(grep -c "^verify" "$0/ghe.log")" = 3 && grep -q "attempt 2 failed" "$0/ship-epic.out" && grep -q "passed on attempt 3" "$0/ship-epic.out"' "$WORK"
+check "kj-xfm.19: ship from the main checkout with --branch leaves it on its own branch and closes no bead" bash -c 'test "$(git branch --show-current)" = main && ! grep -q "closed" "$0/ship-epic.out"' "$WORK"
+t0=$SECONDS
+KOUJOU_SHIP_POLL=0 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" --verify false --verify-for 0.05 > "$WORK/ship-never.out" 2>&1; rc=$?
+check "kj-xfm.19: a --verify that never passes fails the ship within its limit, saying so" bash -c 'test "$1" != 0 && test "$2" -le 15 && grep -q "never passed within 0.05 min" "$0/ship-never.out" && grep -q "attempt 2 failed: false" "$0/ship-never.out"' "$WORK" "$rc" "$((SECONDS - t0))"
+
+echo "  the tracker found from a nested code repository and its worktrees (kj-xfm.4)"
+# The second real project's shape: beads in a workspace repository, the product a git repository of its own inside it,
+# and that product's worktrees anywhere. bd looks only in the current repository; every koujou command must look further.
+K="$TESTS_DIR/../bin/koujou"; NEST="$WORK/ws"; unset BEADS_DIR
+mkdir -p "$NEST" && cd "$NEST" && git init -q -b main && bd init --non-interactive --skip-agents --prefix ws >/dev/null 2>&1
+git -c user.name=t -c user.email=t@example.test add -A >/dev/null 2>&1; git -c user.name=t -c user.email=t@example.test commit -qm tracker >/dev/null 2>&1
+nepic=$(bd create "a run in the workspace" -t epic -d "x
+
+## Success Criteria
+- y" --silent)
+ntask=$(bd create "a task in the workspace" -t task --parent $nepic -d d --acceptance "- x" --silent)
+mkdir -p "$NEST/packages/prod" && cd "$NEST/packages/prod" && git init -q -b main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m init
+git worktree add -q "$WORK/elsewhere/prod-wt" -b factory/x 2>/dev/null
+git worktree add -q "$NEST/packages/.factory-worktrees/prod-near" -b factory/y 2>/dev/null
+for where in "$NEST/packages/prod" "$WORK/elsewhere/prod-wt"; do
+  check "kj-xfm.4: from ${where#$WORK/} bd alone finds no tracker (the situation is real)" bash -c 'cd "$0" && ! bd show "$1" >/dev/null 2>&1' "$where" $ntask
+done
+for where in "$NEST/packages/prod" "$WORK/elsewhere/prod-wt" "$NEST/packages/.factory-worktrees/prod-near"; do
+  name="${where#$WORK/}"
+  check "kj-xfm.4: ready works from $name" bash -c 'cd "$1" && "$0" ready "$2" 2>/dev/null | grep -q "^$3 "' "$K" "$where" $nepic $ntask
+  check "kj-xfm.4: spawned works from $name" bash -c 'cd "$1" && "$0" spawned "$2" | grep -q "^$2: [0-9]* agent run"' "$K" "$where" $ntask
+  check "kj-xfm.4: budget works from $name" bash -c 'cd "$1" && "$0" budget "$2" | grep -q "^within budget"' "$K" "$where" $nepic
+done
+check "kj-xfm.4: the three spawns were counted in the workspace's tracker" bash -c 'cd "$0" && bd show "$1" --json | grep -q "\"agent_runs\": *\"\{0,1\}3"' "$NEST" $ntask
+cd "$NEST" && git worktree add -q "$WORK/elsewhere/ws-wt" -b factory/z 2>/dev/null
+check "kj-xfm.4: a worktree of the tracker repository itself still uses bd's own redirect" bash -c 'cd "$1" && "$0" ready "$2" 2>/dev/null | grep -q "^$3 "' "$K" "$WORK/elsewhere/ws-wt" $nepic $ntask
+check "kj-xfm.4: a BEADS_DIR already set wins" bash -c 'cd "$1" && ! BEADS_DIR="$1/nowhere/.beads" "$0" ready "$2" >/dev/null 2>&1' "$K" "$NEST/packages/prod" $nepic
+mkdir -p "$WORK/declared" && cd "$WORK/declared" && git init -q -b main && git -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m init
+git worktree add -q "$WORK/elsewhere/declared-wt" -b factory/d 2>/dev/null
+check "kj-xfm.4: a code repository apart from the tracker does not find it by walking" bash -c 'cd "$1" && ! "$0" ready "$2" >/dev/null 2>&1' "$K" "$WORK/declared" $nepic
+printf '# Factory profile\n\n## Beads\n\n- Prefix: `ws`\n- Tracker: `../ws` (the workspace repository holds beads; this one holds the code)\n' > FACTORY.md
+check "kj-xfm.4: FACTORY.md's Tracker line points the code repository at it" bash -c 'cd "$1" && "$0" ready "$2" 2>/dev/null | grep -q "^$3 "' "$K" "$WORK/declared" $nepic $ntask
+check "kj-xfm.4: …and its worktrees, the path read from the main checkout" bash -c 'cd "$1" && "$0" budget "$2" | grep -q "^within budget"' "$K" "$WORK/elsewhere/declared-wt" $nepic
+check "kj-xfm.4: doctor names the tracker it found" bash -c 'cd "$1" && "$0" doctor 2>&1 | grep -q "ok    tracker: .*ws/.beads"' "$K" "$NEST/packages/prod"
+
+echo "  koujou doctor: a stale profile (kj-xfm.2)"
+mkdir -p "$WORK/stale" && cd "$WORK/stale" && git init -q -b main
+sed -e 's/^- Merge: .*/- Merge: factory, after the user approves each time; method: squash/' \
+    -e 's#^| Deploy | .*#| Deploy | `bash apps/x/scripts/deploy.sh` then `infra/scripts/smoke.sh --prod` |#' "$TESTS_DIR/fixtures/todo/FACTORY.md" > FACTORY.md
+mline=$(grep -n '^- Merge:' FACTORY.md | cut -d: -f1); dline=$(grep -n '^| Deploy |' FACTORY.md | cut -d: -f1)
+check "kj-xfm.2: doctor warns that the merge line contradicts the standing rule, with its line" bash -c '"$0" doctor 2>&1 | grep -q "WARN  FACTORY.md:$1: .*after the user approves"' "$K" "$mline"
+check "kj-xfm.2: doctor warns about each script a deploy row names that does not exist, with its line" bash -c 'o=$("$0" doctor 2>&1); echo "$o" | grep -q "WARN  FACTORY.md:$1: .*apps/x/scripts/deploy.sh" && echo "$o" | grep -q "WARN  FACTORY.md:$1: .*infra/scripts/smoke.sh"' "$K" "$dline"
+mkdir -p apps/x/scripts infra/scripts && touch apps/x/scripts/deploy.sh infra/scripts/smoke.sh
+check "kj-xfm.2: once the scripts exist the deploy row is not flagged" bash -c '! "$0" doctor 2>&1 | grep -q "WARN.*scripts/"' "$K"
+sed -i.bak 's/^- Merge: .*/- Merge: user; method: squash/' FACTORY.md && rm -f FACTORY.md.bak
+check "kj-xfm.2: a profile where the user merges is flagged too" bash -c '"$0" doctor 2>&1 | grep -q "WARN  FACTORY.md:$1: .*Merge: user"' "$K" "$mline"
+cd "$TESTS_DIR/fixtures/todo"
+check "kj-xfm.2: a current profile passes with no warning" bash -c 'o=$("$0" doctor 2>&1); echo "$o" | grep -q "ok    FACTORY.md" && ! echo "$o" | grep -q WARN' "$K"
+cd "$WORK/stale"
+check "kj-xfm.2: warnings are not things to fix: doctor does not fail the profile for them" bash -c 'o=$("$0" doctor 2>&1); echo "$o" | grep -q WARN && ! echo "$o" | grep -q "FIX   FACTORY"' "$K"
+
+
+echo "  found by the demo of improve/kj-xfm: local merge, outcome after a stamp, a validated epic"
+K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
+L="$WORK/localship"; mkdir "$L" && cd "$L" && git init -q -b main
+printf '# Factory profile\n\n| Purpose | Command |\n|---|---|\n| Gate | `test -f done.txt` |\n\n## Git policy\n\n- Base branch: `main`\n- Push: never (no remote)\n- Integration: local merge into base\n- Merge: factory; method: merge.\n' > FACTORY.md
+git add -A && git -c user.name=t -c user.email=t@example.test commit -qm profile
+git worktree add -q -b factory/lm-1 "$WORK/localship-wt" && cd "$WORK/localship-wt" && echo d > done.txt && git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "Local work" && cd "$L"
+check "demo: ship --dry-run with no remote says it will merge locally, not push" bash -c '"$0" ship --branch factory/lm-1 --dry-run | grep -q "would: merge factory/lm-1 into main" && ! "$0" ship --branch factory/lm-1 --dry-run | grep -q "would: push"' "$K"
+check "demo: ship with no remote runs the gate and merges into the base in the main checkout" bash -c 'PATH="/nonexistent-gh:$PATH" "$0" ship --branch factory/lm-1 --verify "test -f done.txt" --verify-for 0.05 | grep -q "merged factory/lm-1 into main locally" && test -f done.txt && git log -1 --format=%s | grep -q "^Merge factory/lm-1"' "$K"
+D="$WORK/demofix"; mkdir "$D" && cd "$D" && git init -q -b main && bd init --non-interactive --skip-agents --prefix df >/dev/null 2>&1
+dt=$(bd create "built then reported" -t task --silent)
+"$K" spawned "$dt" --role builder --for "build it" >/dev/null; bd update "$dt" --set-metadata built_at=$(date -u +%FT%TZ) >/dev/null
+check "demo: reported --outcome after the built_at stamp replaces the logged outcome" bash -c '"$0" reported "$1" --role builder --outcome blocked | grep -q "logged outcome is now blocked" && bd show "$1" --json | python3 -c "import json,sys; log=json.loads(json.load(sys.stdin)[0][\"metadata\"][\"agent_log\"]); assert len(log)==1 and log[0][\"outcome\"]==\"blocked\", log"' "$K" "$dt"
+ve=$(bd create "validated epic" -t epic --silent); vk=$(bd create "its task" -t task --parent "$ve" --silent); bd close "$vk" -r done >/dev/null
+bd update "$ve" -s in_progress --set-metadata validated_at=$(date -u +%FT%TZ) >/dev/null
+check "demo: tidy says a validated, unshipped epic needs shipping, not closing" bash -c '"$0" tidy > "$2/tidy-v.out" 2>&1; grep -A3 "^$1 " "$2/tidy-v.out" | grep -q "validated but not shipped" && ! grep -A3 "^$1 " "$2/tidy-v.out" | grep -q "bd close $1"' "$K" "$ve" "$WORK"
 
 finish

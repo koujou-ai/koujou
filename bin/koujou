@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # koujou — the software factory's command line.
 #   koujou init        set up the current project: beads, AGENTS.md, CLAUDE.md, FACTORY.md
-#   koujou doctor      check the installation and the current project
+#   koujou doctor      check the installation and the current project (warns where FACTORY.md has gone stale)
 #   koujou accept <task-id>... | --parent <epic-id> | --label <label>   run tasks' acceptance tests
 #   koujou accept --red <task-id> --base <ref>   prove the task's tests fail without its change
 #   koujou times <epic-id> | --label <label>   where a run's time went, read from beads
 #   koujou ready <epic-id> | --label <label>   tasks that can start now (landed tasks awaiting merge count as done)
 #   koujou board start|stop|install|tui|add <path>   the live kanban (koujou-ui, a separate package)
 #   koujou status [<epic-id> | --label <label>]   one screen: runs, budget, live agents past their box, asks, strays
-#   koujou spawned <id>... [--role <role>] [--resumed]   count an agent run (--role tracks it live; --resumed: live again, not counted)
-#   koujou reported <id> --role <role> | --all   that agent (or every agent on it) has reported; no longer live
+#   koujou tidy [--repo <code repo>] [--base <branch>]   beads that look stale (shipped, done, abandoned), with the command that fixes each; changes nothing
+#   koujou spawned <id>... [--role <role>] [--for "<brief>"] [--resumed]   count an agent run (--role tracks it live, --for says what it is for; --resumed: live again, not counted)
+#   koujou reported <id> --role <role> [--outcome done|blocked|fail|pass] | --all   that agent (or every agent on it) has reported; no longer live, and logged on the issue
 #   koujou budget <epic-id> | --label <label>   is the run inside its budget of agents and time? (spawned checks it too)
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you
 #   koujou awake start|stop|status   keep this machine from sleeping while a run lasts (macOS caffeinate, Linux systemd-inhibit)
 #   koujou direct start "<title>" [--no-branch] | done <id> [--pr <url>] [--note <text>]   a bead (and a branch) for work done directly, so the board shows it
-#   koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]   a small change: gate, push, pull request, merge, delete the branch, deploy
+#   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
+#                      a Direct change, epic or pass: gate, push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
 #   koujou demo <dir> [<prefix>]   seed a throwaway beads project (epics, a blocked task, a live agent, an ask) for validation and screenshots
 #   koujou update      pull the latest factory and relink
 #   koujou link        (re)link skills, agents and this command into ~/.claude and ~/.local/bin
@@ -197,6 +199,46 @@ profile_path() { local top main; top="$(git rev-parse --show-toplevel 2>/dev/nul
 profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
 profile_base() { local b; b="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$1" | head -1)"; printf '%s' "${b:-main}"; }
 
+# The tracker: which .beads every bd call should use. bd looks only in the current repository, so from a code repository
+# nested in a workspace repository that holds beads, or from that code repository's worktrees wherever they live, it
+# finds none. find_tracker exports BEADS_DIR for koujou and the python helpers it runs (their bd calls inherit it), in
+# this order: BEADS_DIR already set; whatever bd finds here itself (a tracker worktree resolves through bd's own
+# redirect); FACTORY.md's `- Tracker:` line (relative to the repository's main checkout); the nearest directory above
+# the current one with a .beads bd can open; the same walk from the main checkout of this repository.
+tracker_at() { # tracker_at <dir>: the .beads bd resolves from <dir>, or fail
+  (cd "$1" 2>/dev/null && env -u BEADS_DIR bd where --json 2>/dev/null) | python3 -c 'import json,sys; print(json.load(sys.stdin)["path"])' 2>/dev/null
+}
+tracker_above() { # tracker_above <dir>: walk up from <dir> to the first directory holding a .beads bd can open
+  local d="$1" t
+  while [[ -n "$d" ]]; do
+    if [[ -d "$d/.beads" ]] && t="$(tracker_at "$d")"; then printf '%s' "$t"; return 0; fi
+    [[ "$d" == / ]] && return 1; d="$(dirname "$d")"
+  done; return 1
+}
+tracker_declared() { # the Tracker line of FACTORY.md: a .beads directory or the directory holding one
+  local profile line p main
+  profile="$(profile_path 2>/dev/null)" || return 1
+  line="$(grep -m1 '^- Tracker:' "$profile")" || return 1; line="${line#- Tracker:}"
+  if [[ "$line" == *'`'* ]]; then p="$(printf '%s' "$line" | cut -d'`' -f2)"; else read -r p _ <<< "$line"; fi
+  [[ -n "$p" ]] || return 1
+  p="${p/#\~/$HOME}"
+  if [[ "$p" != /* ]]; then main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"; p="${main:-$(dirname "$profile")}/$p"; fi
+  [[ "$(basename "$p")" == .beads ]] && p="$(dirname "$p")"
+  tracker_at "$p"
+}
+find_tracker() {
+  [[ -n "${BEADS_DIR:-}" ]] && return 0
+  command -v bd >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || return 0
+  local top main t=""
+  top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  if [[ -n "$top" && -d "$top/.beads" ]] || tracker_at . >/dev/null; then return 0; fi
+  t="$(tracker_declared)" || t="$(tracker_above "$PWD")" || {
+    main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    [[ -n "$main" ]] && t="$(tracker_above "$main")"; } || true
+  [[ -n "$t" ]] && export BEADS_DIR="$t"
+  return 0
+}
+
 cmd_direct() { # a bead for Direct-lane work: it is on the board while it is done, and closed with its evidence
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
   local sub="${1:-}"; shift || true
@@ -226,59 +268,143 @@ cmd_direct() { # a bead for Direct-lane work: it is on the board while it is don
   esac
 }
 
-cmd_ship() { # a small change on its own branch: push, pull request, merge, delete the branch, deploy. Policy from FACTORY.md
-  local title="" bead="" deploy=0 dry=0 gated=1
+ship_usage() { say "usage: koujou ship [--branch <b>] [--title <t>] [--body-file <path>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]"; }
+
+# Is the profile's deploy a CI run the merge starts on the base? Its Deploy or Watch a deploy row says so (gh run,
+# a workflow file, GitHub Actions). Prints the workflow file if the row names one, so the watch picks the right run.
+ship_ci_deploy() { local rows; rows="$(grep -E '^\| (Deploy|Watch a deploy) \|' "$1" || true)"
+  printf '%s' "$rows" | grep -qiE 'gh run|\.github/workflows|github actions' || return 1
+  printf '%s' "$rows" | grep -oE '[A-Za-z0-9_.-]+\.ya?ml' | head -1 || true; }
+
+ship_verify() { # re-run every check until all pass in one attempt, or the time is up
+  local mins="$1"; shift; local every="${KOUJOU_VERIFY_EVERY:-30}" secs n=0 c failed
+  secs="$(awk -v m="$mins" 'BEGIN { printf "%d", m * 60 }')"; local until=$(( $(date +%s) + secs ))
+  while :; do
+    n=$((n + 1)); failed=""
+    for c in "$@"; do bash -c "$c" >/dev/null 2>&1 || { failed="$c"; break; }; done
+    if [[ -z "$failed" ]]; then say "verify: passed on attempt $n"; return 0; fi
+    say "verify: attempt $n failed: $failed"
+    if (( $(date +%s) + every > until )); then say "verify: never passed within $mins min (last failure: $failed): the change is not proven live"; return 1; fi
+    sleep "$every"
+  done
+}
+
+cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request, checks, merge, delete the branch, deploy, verify. Policy from FACTORY.md
+  local title="" bead="" deploy=0 dry=0 gated=1 branch="" body_file="" verify_for=30 verify=()
   while [[ $# -gt 0 ]]; do case "$1" in
     --title) title="$2"; shift 2;; --bead) bead="$2"; shift 2;; --deploy) deploy=1; shift;; --dry-run) dry=1; shift;; --no-gate) gated=0; shift;;
-    *) say "usage: koujou ship [--title <t>] [--bead <id>] [--deploy] [--no-gate] [--dry-run]"; exit 2;; esac; done
+    --branch) branch="$2"; shift 2;; --body-file) body_file="$2"; shift 2;; --verify) verify+=("$2"); shift 2;; --verify-for) verify_for="$2"; shift 2;;
+    *) ship_usage; exit 2;; esac; done
   git rev-parse --git-dir >/dev/null 2>&1 || { say "not a git repository"; exit 1; }
-  local main profile base method merges cmd gate branch sha
+  [[ -z "$body_file" || -f "$body_file" ]] || { say "no such body file: $body_file"; exit 1; }
+  [[ "$verify_for" =~ ^[0-9]+([.][0-9]+)?$ ]] || { say "--verify-for takes minutes: $verify_for"; exit 2; }
+  local main profile base method merges cmd gate sha current tree ci="" workflow=""
   main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   profile="$(profile_path)" || { say "no FACTORY.md: the base branch, gate, merge method and deploy command come from it (/factory-setup)"; exit 1; }
   base="$(profile_base "$profile")"
   merges="$(grep -m1 '^- Merge:' "$profile" || true)"
   method="$(printf '%s' "$merges" | sed -n 's/.*method: \([a-z]*\).*/\1/p')"; method="${method:-squash}"
   cmd="$(profile_cell Deploy "$profile")"; [[ "$cmd" == *" "* ]] || cmd=""
+  if workflow="$(ship_ci_deploy "$profile")"; then ci=1; cmd=""; fi
   gate="$(profile_cell Gate "$profile")"
-  branch="$(git branch --show-current)"
+  current="$(git branch --show-current)"; branch="${branch:-$current}"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
-  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes: commit them first"; exit 1; }
-  title="${title:-$(git log -1 --format=%s)}"
+  git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
+  # The checkout that holds the branch (this one, or an epic worktree): the gate runs there and it must be clean.
+  tree="$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == "branch " b { print w; exit }')"
+  if [[ -n "$tree" ]]; then
+    [[ -z "$(git -C "$tree" status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes in $tree: commit them first"; exit 1; }
+  elif [[ $gated == 1 && -n "$gate" ]]; then
+    say "$branch is not checked out anywhere, so the gate cannot run on it: ship from its worktree, or pass --no-gate if its gate already passed"; exit 1
+  fi
+  title="${title:-$(git log -1 --format=%s "$branch")}"
   local by_user=0; [[ "$merges" == *"Merge: user"* ]] && by_user=1
+  # No remote (the profile's Push says never, or its Integration is a local merge): the branch is merged into the base
+  # in the main checkout, as factory-ship's table says, instead of pushed (seen in the demo).
+  local integ local_merge=0 handover=0; integ="$(grep -m1 '^- Integration:' "$profile" || true)"
+  if grep -qiE '^- Push:.*(never|no remote)' "$profile" || [[ "$integ" == *"local merge"* ]]; then local_merge=1; fi
+  [[ "$integ" == *"hand over"* ]] && handover=1
+  if [[ $dry == 1 && ( $local_merge == 1 || $handover == 1 ) ]]; then
+    [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
+    if [[ $handover == 1 ]]; then say "would: hand over $branch (the profile says the branch is handed over)"; return 0; fi
+    say "would: merge $branch into $base in $main (no remote: the profile merges locally)"
+    [[ -n "$bead" ]] && say "would: close $bead"
+    [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
+    return 0
+  fi
   if [[ $dry == 1 ]]; then
     [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
     say "would: push $branch"
-    say "would: open a pull request into $base: $title"
+    say "would: open a pull request into $base: $title${body_file:+ (body: $body_file)}"
     if [[ $by_user == 1 ]]; then say "would: stop there (the profile says the user merges)"; return 0; fi
-    say "would: merge it (--$method) at the pushed commit and delete the remote branch"
+    say "would: wait for its checks, merge it (--$method) at the commit they passed on, and delete the remote branch"
     [[ -n "$bead" ]] && say "would: close $bead with the pull request"
+    if [[ -n "$ci" ]]; then say "would: watch the deploy run the merge starts on $base${workflow:+ ($workflow)}"; fi
     if [[ -n "$cmd" ]]; then say "would: $([[ $deploy == 1 ]] && echo "deploy in $main" || echo "print the deploy command"): $cmd"; fi
+    [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
+    return 0
+  fi
+  if [[ $local_merge == 1 || $handover == 1 ]]; then
+    if [[ $gated == 1 && -n "$gate" ]]; then
+      say "gate: $gate"
+      (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not merged (run it to see why: $gate)"; exit 1; }
+    fi
+    if [[ $handover == 1 ]]; then say "the profile says the branch is handed over: $branch is ready, not merged"; return 0; fi
+    [[ "$(git -C "$main" branch --show-current)" == "$base" ]] || { say "the main checkout ($main) is not on $base: check it out there, then ship"; exit 1; }
+    [[ -z "$(git -C "$main" status --porcelain --untracked-files=no)" ]] || { say "uncommitted changes in $main: the local merge needs it clean"; exit 1; }
+    git -C "$main" merge -q --no-ff "$branch" -m "Merge $branch: $title" || { git -C "$main" merge --abort 2>/dev/null; say "the merge into $base conflicts: rebase $branch onto $base, then ship"; exit 1; }
+    sha="$(git -C "$main" rev-parse --short HEAD)"; say "merged $branch into $base locally at $sha"
+    [[ -n "$bead" ]] && bd close "$bead" -r "merged locally into $base at $sha: $title" >/dev/null 2>&1 && say "closed $bead"
+    if [[ ${#verify[@]} -gt 0 ]]; then (cd "$main" && ship_verify "$verify_for" "${verify[@]}") || exit 1; fi
     return 0
   fi
   command -v gh >/dev/null 2>&1 || { say "gh (GitHub CLI) is not installed"; exit 1; }
+  git remote get-url origin >/dev/null 2>&1 || { say "no remote named origin: add one, or say in FACTORY.md '- Push: never (no remote)' and '- Integration: local merge into base' to merge locally"; exit 1; }
   # The gate first: nothing red is pushed, and a gate that rewrites tracked files (a build output that was not
   # committed) stops the ship too, because what would be merged is not what the gate just made.
   if [[ $gated == 1 && -n "$gate" ]]; then
     say "gate: $gate"
-    (cd "$(git rev-parse --show-toplevel)" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
-    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
+    (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
+    [[ -z "$(git -C "$tree" status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
   fi
   git push -q -u origin "$branch"
-  sha="$(git rev-parse HEAD)"
-  local url; url="$(gh pr create --base "$base" --head "$branch" --title "$title" --body "$(git log --format='- %s%n%n%b' "origin/$base..HEAD")" | tail -1)"
+  sha="$(git rev-parse "refs/heads/$branch")"
+  local url body; if [[ -n "$body_file" ]]; then body=(--body-file "$body_file"); else body=(--body "$(git log --format='- %s%n%n%b' "origin/$base..$sha")"); fi
+  url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"
   say "pull request: $url"
   if [[ $by_user == 1 ]]; then say "the profile says the user merges: stopping here"; return 0; fi
-  # Checks, where the repository has any: a red one stops the ship.
-  if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch || { say "checks failed: not merged"; exit 1; }; fi
-  gh pr merge "$url" "--$method" --match-head-commit "$sha" >/dev/null
+  # Checks, where the repository has any: a red one stops the ship. Just after the pull request opens its checks may
+  # not be registered yet, so a branch that has workflows waits for them to appear before taking "none" for an answer.
+  local poll="${KOUJOU_SHIP_POLL:-5}" waited=0 limit="${KOUJOU_SHIP_CHECKS_WAIT:-90}"
+  if git cat-file -e "$sha:.github/workflows" 2>/dev/null; then
+    until gh pr checks "$url" 2>/dev/null | grep -q . || (( waited >= limit )); do sleep "$poll"; waited=$((waited + poll)); done
+  fi
+  if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch >/dev/null || { say "checks failed: not merged ($url)"; exit 1; }; say "checks passed at ${sha:0:12}"; fi
+  # Only the commit the checks passed on is merged: if the branch moved since, the merge is refused.
+  gh pr merge "$url" "--$method" --match-head-commit "$sha" >/dev/null || { say "the merge was refused (the branch moved after its checks, a conflict, or a required review): not merged ($url)"; exit 1; }
   git push -q origin --delete "$branch" 2>/dev/null || true   # not --delete-branch: it errors from a worktree
   say "merged (--$method)"
   # Shipped from the main checkout itself: go back to the base, so the deploy runs on what was merged.
-  if [[ "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && { git pull -q --ff-only 2>/dev/null || say "could not fast-forward $base: pull it yourself"; } && git branch -q -D "$branch"; fi
+  if [[ "$branch" == "$current" && "$(git rev-parse --show-toplevel)" == "$main" ]]; then git checkout -q "$base" && { git pull -q --ff-only 2>/dev/null || say "could not fast-forward $base: pull it yourself"; } && git branch -q -D "$branch"; fi
   [[ -n "$bead" ]] && cmd_direct done "$bead" --pr "$url" --note "$title"
+  if [[ -n "$ci" ]]; then
+    # The deploy is a CI run on the base: find the runs for the merge commit and watch them to the end.
+    local merged runs="" r; merged="$(gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid)"
+    [[ -n "$merged" ]] || { say "could not read the merge commit of $url: watch the deploy yourself"; exit 1; }
+    waited=0; limit="${KOUJOU_SHIP_RUN_WAIT:-120}"
+    while :; do
+      runs="$(gh run list --branch "$base" --commit "$merged" ${workflow:+--workflow "$workflow"} --json databaseId --jq '.[].databaseId' 2>/dev/null || true)"
+      [[ -n "$runs" ]] && break
+      (( waited >= limit )) && { say "no deploy run started for ${merged:0:12} on $base within ${limit}s: check it yourself"; exit 1; }
+      sleep "$poll"; waited=$((waited + poll))
+    done
+    for r in $runs; do gh run watch "$r" --exit-status >/dev/null || { say "the deploy run $r failed for ${merged:0:12}: see gh run view $r --log-failed, and the profile's rollback"; exit 1; }; done
+    say "deployed: run $(echo $runs | tr ' ' ',') passed for ${merged:0:12}"
+  fi
   if [[ -n "$cmd" ]]; then
     if [[ $deploy == 1 ]]; then say "deploy in $main: $cmd"; (cd "$main" && bash -c "$cmd"); else say "deploy (in $main): $cmd"; fi
   fi
+  if [[ ${#verify[@]} -gt 0 ]]; then (cd "$main" && ship_verify "$verify_for" "${verify[@]}") || exit 1; fi
 }
 
 cmd_demo() { # a throwaway beads project that looks like real work, for validation, screenshots and tests
@@ -353,6 +479,30 @@ cmd_awake() { # keep the machine awake for a long run; sleep stalls agents and m
   esac
 }
 
+warn() { printf '  WARN  %s\n' "$*"; }
+profile_lint() { # a profile gone stale against the factory's rules: warnings with the line, never a failure on their own
+  local f="$1" n line
+  # The factory merges a pull request as soon as it is mergeable (factory-ship); a profile still saying otherwise was
+  # usually written before that rule, and holds every ship at a question nobody needs to answer.
+  while IFS=: read -r n line; do
+    if printf '%s' "$line" | grep -Eqi 'approv|^- Merge: *(the )?user'; then
+      warn "$f:$n: \"$line\" — the factory merges as soon as the pull request is mergeable (factory-ship); keep this only if the user asked for it, else refresh the line"
+    fi
+  done < <(grep -n '^- Merge:' "$f" || true)
+  # Deploy rows that name a script the repository no longer has: the deploy step would fail at ship time.
+  local dir rundir tok
+  dir="$(cd "$(dirname "$f")" && pwd)"
+  rundir="$(sed -n 's/^Run from `\([^`]*\)`.*/\1/p' "$f" | head -1)"
+  while IFS=: read -r n line; do
+    for tok in $(printf '%s' "${line#|*|}" | sed -E 's#[a-z]+://[^ `|)]*##g' | grep -oE '[~A-Za-z0-9_./-]*[A-Za-z0-9_-]\.(sh|bash|py|js|mjs|cjs|ts|rb|pl)([^A-Za-z0-9_.]|$)' | sed -E 's/[^A-Za-z0-9_]$//' || true); do
+      local p="${tok/#\~/$HOME}"
+      if [[ "$p" == /* ]]; then [[ -e "$p" ]] && continue
+      else [[ -e "$dir/$p" || ( -n "$rundir" && -e "$dir/$rundir/$p" ) ]] && continue; fi
+      warn "$f:$n: the $(printf '%s' "$line" | cut -d'|' -f2 | sed 's/^ *//;s/ *$//') row names $tok, which does not exist here; refresh the row"
+    done
+  done < <(grep -nE '^\| (Deploy|Watch a deploy|Post-deploy smoke) \|' "$f" || true)
+}
+
 cmd_doctor() {
   PROBLEMS=0
   say "Installation"
@@ -360,7 +510,9 @@ cmd_doctor() {
   [[ -L "$SKILLS/factory" ]] && ok "skills linked" || bad "skills not linked — run: koujou link"
   [[ -L "$AGENTS" ]] && ok "agents linked" || bad "agents not linked — run: koujou link"
   say "Project ($PWD)"
-  [[ -d .beads ]] && ok ".beads/" || bad "no .beads/ — run: koujou init"
+  if [[ -d .beads ]]; then ok ".beads/"
+  elif [[ -n "${BEADS_DIR:-}" ]]; then ok "tracker: $BEADS_DIR"
+  else bad "no .beads/ here or above — run: koujou init (or name the tracker in FACTORY.md: - Tracker: <path>)"; fi
   if [[ -f FACTORY.md ]]; then
     if grep -q '<One paragraph' FACTORY.md; then bad "FACTORY.md is still the template — run /factory-setup in Claude Code"
     else
@@ -372,6 +524,7 @@ cmd_doctor() {
       grep -q '^- Merge:' FACTORY.md || missing="$missing, a 'Merge:' line in Git policy (who merges the pull request)"
       grep -q 'max_rebases' FACTORY.md || missing="$missing, max_rebases in Limits"
       if [[ -n "$missing" ]]; then bad "FACTORY.md predates this version of the factory. Missing:${missing#,}. Run /factory-setup to refresh it"; else ok "FACTORY.md"; fi
+      profile_lint FACTORY.md
     fi
   else bad "no FACTORY.md — run: koujou init"; fi
   if [[ -f AGENTS.md ]] && grep -qF "$BEGIN" AGENTS.md; then
@@ -382,6 +535,9 @@ cmd_doctor() {
   [[ $PROBLEMS == 0 ]] && say "All good." || { say "$PROBLEMS thing(s) to fix."; exit 1; }
 }
 
+case "${1:-}" in   # every command that reads or writes beads looks for the tracker first
+  times|accept|wait|ready|spawned|reported|status|converge|budget|direct|ship|tidy|doctor) find_tracker;;
+esac
 case "${1:-}" in
   init) shift; cmd_init "$@";;
   doctor) cmd_doctor;;
@@ -393,6 +549,7 @@ case "${1:-}" in
   spawned) shift; cmd_spawned "$@";;
   reported) shift; cmd_spawned --reported "$@";;
   status) shift; cmd_status "$@";;
+  tidy) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-tidy.py" "$@";;
   board) shift; cmd_board "$@";;
   converge) shift; cmd_converge "$@";;
   budget) shift; cmd_budget "$@";;
@@ -402,5 +559,5 @@ case "${1:-}" in
   update) cmd_update;;
   link) cmd_link;;
   uninstall) cmd_uninstall;;
-  *) sed -n '2,19p' "$self" | sed 's/^# \{0,1\}//';;
+  *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$self" | sed 's/^# \{0,1\}//';; # the whole header, however long it grows
 esac

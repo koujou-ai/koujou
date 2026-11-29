@@ -18,7 +18,7 @@ Read `FACTORY.md` first: `## Git policy` (push, integration, who merges, merge m
 
 The user approved the work at the plan gate; merging what that plan produced, once the checks pass, is part of what they approved, wherever the merge deploys. That is the point of the factory: hand it the work, and it is shipped. Where a profile still says "after approval", never read silence as approval.
 
-A small change made directly (the Direct lane, a fix after the epic shipped) does not need this stage by hand: from its own branch (`koujou direct start` makes one), `koujou ship [--bead <id>] [--deploy]` runs the gate itself, then does steps 2 to 4 and the remote branch, reading the base, the merge method and the deploy command from the profile, and stops at the pull request where the profile says the user merges. On koujou-ui twelve such changes were each shipped with the same eight hand-typed steps.
+Steps 2 to 5 are one command, `koujou ship`, which reads the base, the gate, the merge method and the deploy from the profile and stops at the pull request where the profile says the user merges. Use it rather than typing the steps or writing a script for them: on Orbitary a hand-written watch-and-merge script got its merge condition wrong and left a green pull request unmerged, and on koujou-ui twelve small changes were each shipped with the same eight hand-typed steps. A small change made directly (the Direct lane, a fix after the epic shipped) ships the same way from its own branch (`koujou direct start` makes one): `koujou ship [--bead <id>] [--deploy]`.
 
 ## 1. Check that it is ready
 
@@ -44,10 +44,13 @@ When the factory makes the change:
 
 ## 2. Push and open the pull request
 
+From the epic worktree (or anywhere, with `--branch factory/<epic-id>`):
+
 ```bash
-git push -u origin factory/<epic-id>
-gh pr create --base <base> --head factory/<epic-id> --title "<outcome, in the project's style>" --body-file <work-order>/pr.md
+koujou ship --title "<outcome, in the project's style>" --body-file <work-order>/pr.md --verify '<a check only the new build passes>'
 ```
+
+It runs the gate where the branch is checked out, pushes, opens the pull request, and carries on through steps 3 to 5; `--dry-run` shows what it would do.
 
 Write `pr.md` from the report: what changed for users, by requirement or issue; how it was verified (gate result, review counts, validator verdict, a security review's result if the user asked for one, where the evidence is); what is not included (deferred, stuck, waiting on the user); what merging will trigger (a deploy to which environment); how to roll back. Keep it short enough to be read.
 
@@ -55,22 +58,13 @@ One pull request per epic or pass. Task branches are not pushed; they were merge
 
 ## 3. Wait for CI
 
-```bash
-gh pr checks <number> --watch
-```
-
-A red check is a failure of this stage, not noise. Read the log. If the branch caused it, it goes back into the delivery loop as a fix-now bug (builder, reviewer, merge), then push again. If it fails on the base too, show the user; do not merge over it.
+`koujou ship` waits for the pull request's checks (giving a branch with workflows time for them to register) and stops, unmerged, on a red one. A red check is a failure of this stage, not noise. Read the log. If the branch caused it, it goes back into the delivery loop as a fix-now bug (builder, reviewer, merge), then push again. If it fails on the base too, show the user; do not merge over it.
 
 ## 4. Merge
 
 When the pull request is mergeable (`gh pr view <n> --json mergeable,mergeStateStatus`: `MERGEABLE` and the checks green), merge it. Tell the user in the same message as the deploy result: the PR link, what it triggered, anything not included, and the rollback. (Only where the profile says "after approval": show that first and wait for the yes.)
 
-```bash
-gh pr merge <number> --<merge|squash|rebase per the profile> --match-head-commit <the sha that was checked>
-git push origin --delete factory/<epic-id>
-```
-
-`--match-head-commit` makes the merge fail if the branch moved after the checks you showed. Delete the remote branch with git, not `gh pr merge --delete-branch`: from the epic worktree that flag also tries to check out the base, which the user's checkout holds, and reports an error after the merge has already happened.
+`koujou ship` merges by the profile's method with `--match-head-commit` at the commit the checks passed on, so the merge fails if the branch moved after them, then deletes the remote branch with git, not `gh pr merge --delete-branch`: from the epic worktree that flag also tries to check out the base, which the user's checkout holds, and reports an error after the merge has already happened. A refused merge (moved branch, conflict, required review) stops it with the pull request link.
 
 Pick the merge method with the user's checkout in mind: when its base branch holds commits the remote does not have yet (the setup commits of a project adopted in this run), a squash leaves it diverged from the remote, and bringing it up to date would need a reset in a checkout the factory does not touch. A merge commit lets it fast-forward.
 
@@ -80,8 +74,8 @@ If the profile requires a human reviewer on the PR, the factory does not approve
 
 ## 5. After the merge
 
-- **Watch the deploy** the merge triggered, with the command the profile gives (a CI run, a pipeline, a stack status). Wait for it to finish; a merge is not a deploy.
-- **Check the deployed product**: run the profile's post-deploy smoke, then prove **this change** is what is serving: something only the new build has (the new route answering, a changed page showing the new text, the deployed version or commit id), read from the live product. A smoke that checks only "200 OK" passes on the old build: on Orbitary the deploy and the hook reported success while the server still ran the old configuration, and only a check of what had changed would have caught it before users did. Then check what this change in particular needed: for each production prerequisite, the check noted in step 1b, done with reads and with the product's ordinary public behaviour only (a page that shows the new wording; the new table gaining a row after normal use; the logs free of the error the code writes when the thing is missing). Code that fails open looks healthy to a smoke test while doing nothing. What you could not check without probing production goes in the report as not verified, with what would show it. If the profile names a deployed environment for validation (see below), run the acceptance suite or the validator against it now.
+- **Watch the deploy** the merge triggered. When the profile's deploy is a CI run on the base (its Deploy or Watch a deploy row names `gh run`, a workflow file or GitHub Actions), `koujou ship` finds the runs for the merge commit and watches them to the end (`gh run watch --exit-status`), failing if one fails. Otherwise use the command the profile gives (a pipeline, a stack status). Wait for it to finish; a merge is not a deploy.
+- **Check the deployed product**: run the profile's post-deploy smoke, then prove **this change** is what is serving: something only the new build has (the new route answering, a changed page showing the new text, the deployed version or commit id), read from the live product. Pass that check to `koujou ship` as `--verify '<cmd>'` (repeatable): it re-runs it after the deploy until it passes or `--verify-for <minutes>` (default 30) run out, printing each attempt, and fails the ship if it never passes. That covers a deploy that takes a while to roll out and a timer's first run, which on Orbitary was waited for by hand-written polling. A smoke that checks only "200 OK" passes on the old build: on Orbitary the deploy and the hook reported success while the server still ran the old configuration, and only a check of what had changed would have caught it before users did. Then check what this change in particular needed: for each production prerequisite, the check noted in step 1b, done with reads and with the product's ordinary public behaviour only (a page that shows the new wording; the new table gaining a row after normal use; the logs free of the error the code writes when the thing is missing). Code that fails open looks healthy to a smoke test while doing nothing. What you could not check without probing production goes in the report as not verified, with what would show it. If the profile names a deployed environment for validation (see below), run the acceptance suite or the validator against it now.
 - **If the deploy or the check fails**: tell the user at once, with what failed and the rollback procedure from the profile. Roll back yourself only if the profile says the factory may. Then it is a P0 bug in the next round.
 - **Close the issues**: every issue labelled `factory:awaiting-merge` in this epic or pass, and every issue whose `covered_by` names one of its tasks, is closed with a reason naming the merge commit, and the label removed. Close in dependency order (blockers first): `bd close` refuses an issue whose blocker is still open. Then confirm none is left (`bd list --label factory:awaiting-merge`) before closing the epic or the run record: a loop that failed quietly once closed the record over eight open issues. `bd dolt push` if the tracker syncs and the profile says the factory may push it.
 - **Record the time**: `bd update <epic> --set-metadata shipped_at=$(date -u +%FT%TZ)`, and `koujou wait <epic> end` if the run was waiting.

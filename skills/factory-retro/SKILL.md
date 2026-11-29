@@ -13,7 +13,7 @@ A factory that runs the same way after a bad epic as before it has learned nothi
 | **Factory process** | The factory's skills (`factory-*`) and references | Every project | "Reviewers need a three-dot diff once the epic branch has moved." |
 | **Workers** | The factory's agent files (`factory-builder`, `-reviewer`, `-security`, `-tester`, `-validator`) | Every project | "Stop processes by PID, never by pattern." |
 
-The factory's own source is wherever `~/.claude/skills/factory` points (`readlink` it); edit the files there, not copies.
+The factory's own source is the repository `~/.claude/skills/factory` points into (`readlink` it). Never edit that checkout: the skills are linked live from it, and other sessions use and edit it at the same time (on 2026-11-28 a second session was mid-change in the same files, and the retro's edits had to be moved by hand and conflicted at rebase). Make a worktree on a branch from `origin/main` (`git -C <factory repo> worktree add <scratch>/factory-retro -b retro/<project>-<epic> origin/main`), edit there, run the factory's tests there (`tests/run.sh`, and the demo when the change is to what run, plan or ship make the factory do), and ship it with `koujou ship` as a pull request. The linked checkout picks it up with a fast-forward pull once it has merged and is clean. A retro inside a demo or test run changes no factory file and files no lesson: it writes `retro.md` and says what it would change.
 
 ## 1. Gather the evidence
 
@@ -22,6 +22,7 @@ Work from what happened, not from impressions.
 - **Beads:** for the epic and each child, `bd show <id> --json`: `fix_attempts`, notes, close reasons, comments (the mailbox), labels (`factory:stuck`, `factory:needs-user`, `factory:deferred`). The epic's `validate_rounds` and `round_open` (did each round leave fewer bugs open?), and any bug with `reopened` or a chain of bugs underneath it.
 - **Bugs by where they were caught:** each bug filed during the run, with the stage that found it and the earliest stage that could have (requirements, design, plan, build, review, automated QA, validation).
 - **Agent reports:** things workers flagged about their own run (a rule they bent, a guess they made, something that confused them), and things reviewers or the validator noted about another worker's conduct.
+- **Lessons already filed:** beads labelled `factory:lesson` in the factory's own tracker (`bd list --label factory:lesson --status open`, from the factory repo) filed during this run. Start from these; they were written while the detail was fresh.
 - **Orchestrator friction:** every place you worked around a skill, hit an error following it, improvised a step it did not cover, or had to re-brief an agent because the first brief was not enough.
 - **Design drift:** does the System design in `AGENTS.md` still describe the code? Check a few named paths and interfaces. Did any worker act on a stale line in it?
 - **User friction:** questions the user had to be asked late that could have been asked at the start; anything the user corrected.
@@ -70,7 +71,7 @@ Write changes the way the rest of the factory is written:
 
 ## 5. Check earlier changes
 
-Read the last few `CHANGELOG.md` entries. For each expected effect, did this run show it? Mark entries `confirmed`, `no evidence yet`, or `did not help` (and revert those).
+Close each `factory:lesson` bead this retro acted on, naming the change; leave open, with a note, the ones it chose not to act on yet. Read the last few `CHANGELOG.md` entries. For each expected effect, did this run show it? Mark entries `confirmed`, `no evidence yet`, or `did not help` (and revert those).
 
 ## 6. Report
 

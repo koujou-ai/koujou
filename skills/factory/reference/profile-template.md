@@ -18,6 +18,7 @@ Run from `<dir>` unless noted. "Gate" is the full set that must pass before any 
 | Gate | `<lint && typecheck && test && build>` |
 | Run locally | `<...>` → `<url>` |
 | Worktree setup | `<what a fresh worktree needs before the gate can run: install, env files to copy, and what must differ per worktree so parallel runs do not collide: port, database name or table prefix>` |
+| CI build environment | `<where the deployed build is made and what it can reach at build time: e.g. "GitHub runner, no cloud credentials, no database; env: NODE_ENV=production, X=…">` |
 | Deploy | `<... or "merge PR to main">` |
 | Watch a deploy | `<how to see that the deploy a merge triggered has finished and whether it succeeded>` |
 | Post-deploy smoke | `<...>` |
@@ -98,6 +99,7 @@ Beyond the product's own modules, give a row to what a change can break outside 
 ## Beads
 
 - Prefix: `<xx>`; sync: <local only | pushes to remote — use `--sandbox` for trials>
+- Tracker: `<leave out when beads is in this repository | the directory holding .beads, absolute or relative to this repository's main checkout>`   <!-- for code kept apart from the tracker; koujou exports it as BEADS_DIR, and bd run by hand from here needs BEADS_DIR set to it -->
 - Project conventions that differ from the factory defaults: <...>
 
 ## Limits
