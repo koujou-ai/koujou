@@ -113,7 +113,7 @@ In your terminal:
 | `koujou converge <epic-id>` | After a validation round: may the fix loop go on? Says continue, which bug is stuck, or stop, from the run's record. |
 | `koujou next <epic-id>` | What an epic (or `--label factory:pass-<n>`) needs next, from beads and git: a Direct change (metadata `lane=direct`: no approval, no agents), approval, a build wave, the epic review, validation, a fix round, ship, retro, done, blocked behind a gate, or parked by the loop. `--queue` lists every approved or Direct epic in priority order; `--json` for the loop. |
 | `koujou wait <epic-id> start\|end` | Mark when a run stops to wait for you and when it resumes, so `koujou times` reports waiting apart from work. |
-| `koujou loop start --epic <id>\|--queue` / `status` / `stop` / `log` / `resume <epic>` | Run the factory without a chat: one headless `/factory-run` pass at a time, each ending with a marker the loop acts on (continue, wait on CI or a time, park on approval, a blocker or STOP, done). A parked epic is waited on and goes on once answered (`resume` lifts a STOP); survives sleep, rate limits and a dead pass; a project has one loop. |
+| `koujou loop start --epic <id>\|--queue [--bypass]` / `status` / `stop` / `log` / `resume <epic>` | Run the factory without a chat: one headless `/factory-run` pass at a time, each ending with a marker the loop acts on (continue, wait on CI or a time, park on approval, a blocker or STOP, done). A parked epic is waited on and goes on once answered (`resume` lifts a STOP); survives sleep, rate limits and a dead pass; a project has one loop. Passes run with `dontAsk` and the project's allow-list; `--bypass` (or `{"permissions": "bypass"}` in `~/.koujou/config.json`) runs them with `--dangerously-skip-permissions` instead, for an owner who chooses that. |
 | `koujou ask [<epic>]` | Ask again about a parked epic: a macOS dialog whose Approve, Done or Release button runs the answer (the loop shows it when an epic parks), or the command to type. |
 | `koujou awake start\|stop\|status` | Keep the machine from sleeping while a run lasts (`caffeinate` on macOS, `systemd-inhibit` on Linux). The delivery loop starts it for you. |
 | `koujou direct start "<title>"` / `done <id> [--pr <url>]` | A bead for work done directly in the session, without factory stages: opened and claimed before the work, so the board shows it, with a branch `direct/<id>` when started on the base branch; closed with the pull request and the time. |
@@ -219,6 +219,7 @@ Workers coordinate through a per-task mailbox (beads comments) and never touch e
 | [`skills/factory/reference/`](skills/factory/reference) | Conventions: beads, swarm protocol, blockers, templates. |
 | [`agents/`](agents) | The worker definitions. |
 | [`bin/koujou`](bin/koujou) | The CLI. |
+| [`LEARNINGS.md`](LEARNINGS.md) | The lessons that held across runs, by theme, each with the run that taught it and where it is enforced. |
 | [`CHANGELOG.md`](CHANGELOG.md) | What the factory changed about itself, and why. |
 | [`tests/`](tests) | The factory's own tests: static checks, CLI tests, and agent scenarios. |
 | [`lab/`](lab) | Notes from the test runs the factory was developed against. |

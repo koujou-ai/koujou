@@ -688,7 +688,7 @@ PY
 
 script "$(mark CONTINUE "$lep")" "$(mark DONE "$lep")"; runloop
 check "kj-po8.2: CONTINUE runs the next pass at once, DONE ends the epic, one log line each" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 0 ] && '"$(declare -f logok loopd)"'; logok CONTINUE:continue DONE:done' "$FC" "$WORK/loop.rc"
-check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
+check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions unless the owner chose bypass" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" && [ "$(grep -c -- "\"--dangerously-skip-permissions\"" "$2")" = 1 ] && grep -q "if self.bypass:" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
 check "kj-po8.5: the --json-schema a pass gets has no \$schema line (claude rejects the 2020-12 meta-schema)" bash -c '! head -1 "$0/args" | grep -q "json-schema.org"' "$FC"
 check "kj-po8.5: a pass may write in the task worktrees: an absolute Edit rule for <repo>/../.factory-worktrees/<repo-name>" bash -c 'grep -q -- "--allowedTools Edit(/$1/.factory-worktrees/loop/\*\*)" "$0/args"' "$FC" "$(cd "$LP/.." && pwd -P)"
 check "kj-po8.2: DONE notifies" grep -q "$lep done" "$KOUJOU_STATE/notifications.log"
@@ -1001,5 +1001,18 @@ ae=$(bd create "an epic planned headless" -t epic --silent)
 git worktree add -q -b "factory/$ae" "$WORK/approve-epic" && mkdir -p "$WORK/approve-epic/docs/factory/y" && printf -- '---\nstatus: draft\n---\n# R\n' > "$WORK/approve-epic/docs/factory/y/requirements.md"
 bd update "$ae" --spec-id docs/factory/y/requirements.md >/dev/null 2>&1 || bd update "$ae" --set-metadata spec_id=docs/factory/y/requirements.md >/dev/null
 check "kj-fb7: approve commits a plan the epic worktree has not added to git yet" bash -c 'git -C "$2" config user.name t; git -C "$2" config user.email t@example.test; "$0" approve "$1" >/dev/null 2>&1; git -C "$2" log -1 --format=%s | grep -q "Plan approved ($1" && git -C "$2" show HEAD:docs/factory/y/requirements.md | grep -qx "status: approved"' "$K" "$ae" "$WORK/approve-epic"
+
+echo "  the owner's bypass setting: passes skip permission checks only when the owner chose it"
+cd "$LP" && unset KOUJOU_PERMISSIONS && rm -f "$KOUJOU_STATE/config.json"
+script "$(mark DONE "$lep")"; KOUJOU_PERMISSIONS=bypass runloop
+check "bypass: KOUJOU_PERMISSIONS=bypass runs passes with --dangerously-skip-permissions and no dontAsk, and says so" bash -c 'grep -q -- "--dangerously-skip-permissions" "$0/args" && ! grep -q dontAsk "$0/args" && grep -q "permissions: bypass" "$1"' "$FC" "$WORK/loop.out"
+printf '{"permissions": "bypass"}' > "$KOUJOU_STATE/config.json"; mv .claude/settings.json "$WORK/settings.aside"
+script "$(mark DONE "$lep")"; runloop
+check "bypass: {\"permissions\": \"bypass\"} in the koujou config does the same, and the loop starts with no allow-list to check" bash -c '[ "$(cat "$0/count")" = 1 ] && grep -q -- "--dangerously-skip-permissions" "$0/args"' "$FC"
+rm -f "$KOUJOU_STATE/config.json"; script "$(mark DONE "$lep")"; runloop
+check "bypass: without it the loop still refuses a project with no allow-list, running no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && [ "$(cat "$1")" != 0 ]' "$FC" "$WORK/loop.rc"
+mv "$WORK/settings.aside" .claude/settings.json
+script "$(mark DONE "$lep")"; runloop --bypass
+check "bypass: loop start --bypass turns it on for one loop" grep -q -- "--dangerously-skip-permissions" "$FC/args"
 
 finish

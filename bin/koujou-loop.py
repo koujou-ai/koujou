@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log [-n N] | resume <epic> | ask [<epic>] | running
+"""koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--bypass] [--foreground] | status | stop [--now] | log [-n N] | resume <epic> | ask [<epic>] | running
 
 The driver (docs/design/loop.md): re-runs `claude -p "/factory-run <epic> --headless"` with a fresh context, one pass at
 a time, until the epic is done or the loop is stopped, with all state on disk. A parked epic does not end the loop: it
@@ -63,6 +63,19 @@ def project():
     return pathlib.Path(top or os.getcwd()).resolve()
 
 
+def bypass(args=()):
+    """Passes skip Claude Code's permission checks (--dangerously-skip-permissions) when the owner chose it: `--bypass` on
+    loop start, KOUJOU_PERMISSIONS=bypass, or {"permissions": "bypass"} in ${KOUJOU_STATE:-~/.koujou}/config.json. The
+    default is dontAsk with the project's allow-list, which needs a trusted workspace; bypass needs neither."""
+    if "--bypass" in args or os.environ.get("KOUJOU_PERMISSIONS") == "bypass":
+        return True
+    root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
+    try:
+        return json.loads((root / "config.json").read_text()).get("permissions") == "bypass"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def state_dir():
     root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
     d = root / "loop" / hashlib.sha1(str(project()).encode()).hexdigest()[:12]
@@ -111,7 +124,8 @@ def say(*a):
 
 
 class Loop:
-    def __init__(self, d, epic=None, queue=False, max_passes=0, pass_seconds=7200, factory=None, idle_hours=24.0):
+    def __init__(self, d, epic=None, queue=False, max_passes=0, pass_seconds=7200, factory=None, idle_hours=24.0, bypass=False):
+        self.bypass = bypass
         self.d, self.epic, self.queue, self.max_passes, self.pass_seconds = d, epic, queue, max_passes, pass_seconds
         self.factory, self.idle_hours = factory, idle_hours
         self.passes, self.failures, self.proc, self.awake = 0, {}, None, False
@@ -326,9 +340,12 @@ class Loop:
                       f"~/.claude, which may hold an older install); `koujou` on the PATH is {fac}/bin/koujou.")
             env = {**os.environ, "PATH": f"{fac}/bin{os.pathsep}{os.environ.get('PATH', '')}"}
         cmd = [*shlex.split(os.environ.get("KOUJOU_CLAUDE") or "claude"), "-p", prompt,
-               "--output-format", "json", "--json-schema", schema_arg(), "--permission-mode", "dontAsk"]
+               "--output-format", "json", "--json-schema", schema_arg()]
         wt = worktree_root()  # the task worktrees: a project allow rule never reaches them (/ is the project root there)
-        cmd += ["--add-dir", wt, "--allowedTools", f"Edit(/{wt}/**)"]
+        if self.bypass:
+            cmd += ["--dangerously-skip-permissions", "--add-dir", wt]
+        else:
+            cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, "--allowedTools", f"Edit(/{wt}/**)"]
         if fac:
             cmd += ["--add-dir", fac]
         settings = project() / ".claude" / "settings.json"
@@ -532,9 +549,11 @@ class Loop:
         signal.signal(signal.SIGTERM, self.on_term)
         try:
             self.state(status="starting", started=stamp(), epic=self.epic, step=None, passes=0)
+            if self.bypass:
+                say("permissions: bypass (--dangerously-skip-permissions); the allow-list and trust are not checked")
             self.want_awake = not os.environ.get("KOUJOU_LOOP_NO_AWAKE")
             self.keep_awake(True)
-            if has_command("allowlist"):
+            if not self.bypass and has_command("allowlist"):
                 chk = koujou("allowlist", "check")
                 if chk.returncode != 0:
                     why = (chk.stdout + chk.stderr).strip() or "the allow-list is not valid"
@@ -899,7 +918,7 @@ def start(args):
     d = state_dir()
     epic, queue = opt(args, "--epic"), "--queue" in args
     if bool(epic) == queue:
-        sys.exit("usage: koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground]")
+        sys.exit("usage: koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--bypass] [--foreground]")
     secs = env_f("KOUJOU_LOOP_PASS_SECONDS", opt(args, "--pass-hours", float, 2.0) * 3600)
     fac = opt(args, "--factory") or os.environ.get("KOUJOU_FACTORY")
     if fac:
@@ -909,7 +928,7 @@ def start(args):
     idle = opt(args, "--idle-hours", float, None)
     idle = env_f("KOUJOU_LOOP_IDLE_HOURS", 24) if idle is None else idle
     loop = Loop(d, epic=epic, queue=queue, max_passes=opt(args, "--max-passes", int, 0), pass_seconds=secs, factory=fac,
-                idle_hours=idle)
+                idle_hours=idle, bypass=bypass(args))
     if "--foreground" in args:
         if epic:
             loop.unpark(epic)  # the owner named it: whatever parked it before, go on
