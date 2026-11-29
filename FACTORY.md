@@ -77,6 +77,10 @@ Run the commands the change affects from the epic worktree with `KOUJOU_STATE` s
 
 ## Lessons
 
+- 2026-11-29 (kj-07q): a documentation-only change run as an epic took 1h37m against about 15 minutes by hand, nearly all of it the gate run four times. Until kj-1vg lands, make such a change Direct: the edit, `tests/run.sh static`, one full gate before the push.
+- 2026-11-29 (kj-07q): run one suite at a time on this machine. The CLI tests are hundreds of `bd` calls, and two suites side by side each take several times longer: a gate started beside the validator and an acceptance run was stopped by the shell's time limit, and so was a ten-minute check run beside another session's suites. Start the gate in the background with a long limit and do something that runs no tests while it goes.
+- 2026-11-29 (kj-5ch): `docs/design/` can say more than the code does. A sentence about what the loop does is checked against `bin/koujou-loop.py` before it is repeated in the README or a skill.
+
 ## Project rules
 
 - Every change gets a `CHANGELOG.md` entry.

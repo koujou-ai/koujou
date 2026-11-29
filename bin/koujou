@@ -245,10 +245,12 @@ cmd_board() { # the live kanban lives in its own package: koujou-ui
 now() { date -u +%FT%TZ; }
 
 # From FACTORY.md. profile_cell <row>: the command in a Commands row, i.e. its first `code` that has a space (a branch
-# or file name alone is not a command), else its first `code`.
+# or file name alone is not a command), else its first `code`. With a third argument, the first `code` whatever it holds:
+# a gate is often one word (`tests/run.sh`), and the row may go on to name another command. A cell that starts
+# with "none" has no command, whatever its explanation quotes.
 profile_path() { local top main; top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1; main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
   if [[ -f "$top/FACTORY.md" ]]; then printf '%s' "$top/FACTORY.md"; elif [[ -f "$main/FACTORY.md" ]]; then printf '%s' "$main/FACTORY.md"; else return 1; fi; }
-profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
+profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' -v first="${3:-}" '$1 ~ /^\| [^|]* \| *[Nn]one/ { exit } { if (first == "") for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
 profile_base() { local b; b="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$1" | head -1)"; printf '%s' "${b:-main}"; }
 
 # The tracker: which .beads every bd call should use. bd looks only in the current repository, so from a code repository
@@ -439,7 +441,7 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   method="$(printf '%s' "$merges" | sed -n 's/.*method: \([a-z]*\).*/\1/p')"; method="${method:-squash}"
   cmd="$(profile_cell Deploy "$profile")"; [[ "$cmd" == *" "* ]] || cmd=""
   if workflow="$(ship_ci_deploy "$profile")"; then ci=1; cmd=""; fi
-  gate="$(profile_cell Gate "$profile")"
+  gate="$(profile_cell Gate "$profile" first)"
   current="$(git branch --show-current)"; branch="${branch:-$current}"
   [[ -n "$branch" && "$branch" != "$base" ]] || { say "on ${branch:-a detached head}: ship from a branch of its own, not the base ($base)"; exit 1; }
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
@@ -456,9 +458,10 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   local held=""; [[ "$branch" == factory/* ]] && command -v bd >/dev/null 2>&1 && held="$(bd list --parent "${branch#factory/}" --label factory:one-way --status open --json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(x["id"] for x in json.load(sys.stdin)))' 2>/dev/null || true)"
   local hold_msg="held: one-way decision $held is open, so $branch is not merged; it may merge after: koujou release <bead>"
   # No remote (the profile's Push says never, or its Integration is a local merge): the branch is merged into the base
-  # in the main checkout, as factory-ship's table says, instead of pushed (seen in the demo).
+  # in the main checkout, as factory-ship's table says, instead of pushed (seen in the demo). The Push value itself must
+  # say so: "origin (…). Task branches are never pushed." names a remote.
   local integ local_merge=0 handover=0; integ="$(grep -m1 '^- Integration:' "$profile" || true)"
-  if grep -qiE '^- Push:.*(never|no remote)' "$profile" || [[ "$integ" == *"local merge"* ]]; then local_merge=1; fi
+  if grep -qiE '^- Push:[[:space:]]*`?(never|none|no remote)' "$profile"|| [[ "$integ" == *"local merge"* ]]; then local_merge=1; fi
   [[ "$integ" == *"hand over"* ]] && handover=1
   if [[ $dry == 1 && ( $local_merge == 1 || $handover == 1 ) ]]; then
     [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"

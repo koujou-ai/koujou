@@ -284,6 +284,14 @@ check "ship refuses a dirty tree" bash -c '! "$0" ship --dry-run >/dev/null 2>&1
 git checkout -q -- FACTORY.md
 sed -i.bak 's/Merge: factory.*/Merge: user; method: squash/' FACTORY.md && rm -f FACTORY.md.bak && git -c user.name=t -c user.email=t@example.test commit -qam "user merges" >/dev/null
 check "ship stops at the pull request when the profile says the user merges" bash -c '"$0" ship --dry-run | grep -q "the user merges" && ! "$0" ship --dry-run | grep -q "would: merge"' "$K"
+# koujou's own profile: a Push line that names a remote and also says task branches are "never" pushed, a Gate row
+# with two commands, a Deploy row that says none and quotes a command in its explanation (kj-jrh).
+cp "$TESTS_DIR/../FACTORY.md" FACTORY.md; git -c user.name=t -c user.email=t@example.test commit -qam "koujou's own profile" >/dev/null
+git branch -q main trunk 2>/dev/null
+check "kj-jrh: a Push line that names a remote is pushed and opened as a pull request, not merged locally" bash -c 'o=$("$0" ship --dry-run) && echo "$o" | grep -q "would: push small-fix" && echo "$o" | grep -q "open a pull request into main" && ! echo "$o" | grep -q "merges locally"' "$K"
+check "kj-jrh: a Gate row with two commands gates on the first" bash -c '"$0" ship --dry-run | grep -qx "would: run the gate: tests/run.sh"' "$K"
+check "kj-jrh: a Deploy row that says none has no deploy command" bash -c '! "$0" ship --dry-run | grep -q "deploy"' "$K"
+git branch -q -D main 2>/dev/null; git reset -q --hard HEAD~1
 
 # The real path, against a local remote and a stand-in for gh that records what it was asked to do.
 git checkout -q small-fix 2>/dev/null; git checkout -q -- . ; git reset -q --hard HEAD~1   # back to: factory merges, method rebase
