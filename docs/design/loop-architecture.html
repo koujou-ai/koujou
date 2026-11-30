@@ -1,0 +1,251 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>koujou loop architecture</title>
+<!-- Kept in step with bin/koujou-loop.py and bin/koujou-next.py: AGENTS.md says when to update it; tests/static/check.py checks every step and marker is on it. -->
+<meta name="claude:viewport-fit-sides" content="cover">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a system map for the owner
+   IDEA a control-room wiring diagram: the driver, the pass, the agents, the stores they read and write
+   PICTURE one large wiring diagram of processes and stores with labelled dependency arrows, then the cycle as a state ring
+   COLOUR steel panel, black ink, alarm red for the owner's touch points, blue for data stores
+   TYPE Inter Tight + Inter, JetBrains Mono for commands
+   LAYOUT title + one-line summary, full-width diagram, then cycle | steps side by side, then owner, runs, status */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#eef1f3,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mute:light-dark(#4a535b,#a3adb5);--rule:light-dark(#aab4bc,#3a4148);--red:#e8251a;--blue:light-dark(#1f5fa8,#6aa8ee);--proc:light-dark(#ffffff,#262b30);--store:light-dark(#e3edf8,#1c2a3a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(22px,3vw,44px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(30px,4vw,46px);font-weight:700;max-width:24ch}
+h2{font-size:23px;font-weight:600;margin-bottom:12px}
+h3{font-size:16px;font-weight:600}
+.sub{color:var(--mute);margin:10px 0 0;max-width:72ch}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--rule);padding:18px}
+.scroll{overflow-x:auto}
+.dia{min-width:820px}
+.dia svg{display:block;width:100%;height:auto}
+svg text{font-family:Inter,sans-serif;fill:var(--ink)}
+svg .t{font:600 15px "Inter Tight",sans-serif}
+svg .s{font-size:12.5px;fill:var(--mute)}
+svg .c{font:12px "JetBrains Mono",monospace;fill:var(--mute)}
+svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:5px}
+.proc{fill:var(--proc);stroke:var(--ink);stroke-width:1.5}
+.store{fill:var(--store);stroke:var(--blue);stroke-width:1.5}
+.own{fill:var(--red)}
+.ar{stroke:var(--ink);stroke-width:1.5;fill:none;marker-end:url(#a)}
+.ar.d{stroke:var(--blue);stroke-dasharray:5 4;marker-end:url(#b)}
+.ar.r{stroke:var(--red);stroke-width:2;marker-end:url(#r)}
+.zone{fill:none;stroke:var(--rule);stroke-dasharray:3 5}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px;color:var(--mute);margin-top:10px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.ring{display:grid;gap:2px;background:var(--rule);border:1px solid var(--rule)}
+.r{background:var(--panel);padding:10px 12px;display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px}
+.r b{font:600 13px "Inter Tight";background:var(--ink);color:var(--panel);width:24px;height:24px;display:grid;place-items:center}
+.r.hot b{background:var(--red);color:#fff}
+.r p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.mk{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:2px;background:var(--rule);border:1px solid var(--rule);margin-top:12px}
+.mk div{background:var(--panel);padding:10px}
+.mk div p{margin:4px 0 0;font-size:13px;color:var(--mute)}
+.steps{width:100%;border-collapse:collapse;font-size:14px}
+.steps td,.steps th{padding:8px 6px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+.steps th{font-weight:600;font-size:13px;color:var(--mute)}
+.steps td:first-child{white-space:nowrap}
+.tag{display:inline-block;font-size:12px;padding:1px 6px;border:1px solid var(--rule);margin-left:4px;color:var(--mute)}
+.tag.o{border-color:var(--red);color:var(--red)}
+.owner{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:2px;background:var(--rule);border:1px solid var(--rule)}
+.owner div{background:var(--panel);padding:14px}
+.owner h3{color:var(--red)}
+.owner p{margin:6px 0 0;font-size:14px;color:var(--mute)}
+.runs{width:100%;border-collapse:collapse;font-size:14px}
+.runs td,.runs th{padding:8px 6px;border-bottom:1px solid var(--rule);text-align:left}
+.runs td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.st{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:10px 24px;font-size:14px}
+.st div{padding-left:14px;border-left:3px solid var(--ink)}
+.st div.p{border-color:var(--red)}
+.st p{margin:2px 0 0;color:var(--mute)}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.steps,.runs{font-size:13px}.steps td,.steps th,.runs td,.runs th{padding:6px 4px}}
+</style>
+
+<div class="band"><div class="wrap">
+  <h1>One driver, one headless pass at a time, beads as the only memory</h1>
+  <p class="sub"><code>koujou loop</code> holds no plan of its own. Each cycle it asks <code>koujou next</code> what the epic needs, starts one <code>claude -p "/factory-run &lt;epic&gt; --headless"</code>, and acts on the one marker the pass returns. Everything a pass learns is written to beads and git, so a dead pass, a sleeping laptop or a new pass loses nothing.</p>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap panel">
+  <h2>Processes, stores and who depends on what</h2>
+  <div class="scroll"><div class="dia">
+  <svg viewBox="0 0 1170 620" role="img" aria-label="Wiring diagram of the koujou loop">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--ink)"/></marker>
+      <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--blue)"/></marker>
+      <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--red)"/></marker>
+    </defs>
+
+    <!-- arrows first, boxes paint over their ends -->
+    <path class="ar" d="M500 100H556"/><text class="lab" x="506" y="92">asks</text>
+    <path class="ar" d="M380 190V276"/><text class="lab" x="390" y="238">starts, waits up to 2 h</text>
+    <path class="ar" d="M300 280V194"/><text class="lab" x="292" y="238" text-anchor="end">marker</text>
+    <path class="ar" d="M500 360H556"/><text class="lab" x="504" y="352">spawns</text>
+    <path class="ar d" d="M440 60V24H815V85H846"/><text class="lab" x="600" y="18">writes its state</text>
+    <path class="ar d" d="M780 100H815V190H846"/><text class="lab" x="789" y="92">reads</text>
+    <path class="ar d" d="M500 300H528V225H846"/><text class="lab" x="600" y="217">stamps, closes</text>
+    <path class="ar d" d="M780 350H846"/><text class="lab" x="790" y="342">commit</text>
+    <path class="ar d" d="M500 420H528V475H846"/><text class="lab" x="600" y="467">push, PR, merge</text>
+    <path class="ar d" d="M380 500V444"/><text class="lab" x="390" y="478">reads</text>
+    <path class="ar d" d="M670 500V444"/><text class="lab" x="680" y="478">reads</text>
+    <path class="ar r" d="M170 250H192V125H226"/>
+    <path class="ar r" d="M230 165H210V300H174"/>
+    <text x="20" y="152" class="lab" style="fill:var(--red);font-weight:600">approve · supply ·</text>
+    <text x="20" y="168" class="lab" style="fill:var(--red);font-weight:600">release</text>
+    <text x="20" y="348" class="lab" style="fill:var(--red);font-weight:600">dialog on park</text>
+
+    <rect class="own" x="20" y="210" width="150" height="112"/>
+    <text x="34" y="238" class="t" style="fill:#fff">Owner</text>
+    <text x="34" y="260" style="fill:#fff;font-size:12.5px">clicks Approve,</text>
+    <text x="34" y="277" style="fill:#fff;font-size:12.5px">Done or Release,</text>
+    <text x="34" y="294" style="fill:#fff;font-size:12.5px">or says yes in chat</text>
+
+    <rect class="proc" x="230" y="60" width="270" height="130"/>
+    <text x="246" y="86" class="t">koujou loop (driver)</text>
+    <text x="246" y="106" class="c">bin/koujou-loop.py</text>
+    <text x="246" y="130" class="s">lock · pick · daily cap · caffeinate</text>
+    <text x="246" y="149" class="s">run a pass · tidy · classify</text>
+    <text x="246" y="168" class="s">act on the marker; wait on CI or a park</text>
+
+    <rect class="proc" x="560" y="60" width="220" height="84"/>
+    <text x="576" y="86" class="t">koujou next</text>
+    <text x="576" y="106" class="c">bin/koujou-next.py</text>
+    <text x="576" y="128" class="s">the epic's state → one step</text>
+
+    <rect class="proc" x="230" y="280" width="270" height="164"/>
+    <text x="246" y="306" class="t">Headless pass</text>
+    <text x="246" y="326" class="c">claude -p "/factory-run</text>
+    <text x="246" y="342" class="c">  &lt;epic&gt; --headless"</text>
+    <text x="246" y="366" class="s">the orchestrator does one step:</text>
+    <text x="246" y="384" class="s">spawns agents, koujou accept,</text>
+    <text x="246" y="402" class="s">gates, ship; ends on a marker</text>
+    <text x="246" y="428" class="c">dontAsk · allow-list · schema</text>
+
+    <rect class="proc" x="560" y="280" width="220" height="164"/>
+    <text x="576" y="306" class="t">Agents</text>
+    <text x="576" y="330" class="s">builders, one per task,</text>
+    <text x="576" y="348" class="s">in parallel worktrees</text>
+    <text x="576" y="372" class="s">one epic reviewer</text>
+    <text x="576" y="390" class="s">one validator, real product</text>
+    <text x="576" y="428" class="c">agents/factory-*.md</text>
+
+    <rect class="store" x="850" y="40" width="300" height="96"/>
+    <text x="866" y="66" class="t">Loop state</text>
+    <text x="866" y="86" class="c">~/.koujou/loop/&lt;hash&gt;/</text>
+    <text x="866" y="106" class="s">lock · state.json · log, cost per pass</text>
+    <text x="866" y="124" class="s">parked.json · passes/ · STOP</text>
+
+    <rect class="store" x="850" y="160" width="300" height="104"/>
+    <text x="866" y="186" class="t">Beads, the tracker</text>
+    <text x="866" y="206" class="s">epics, tasks, bugs, gates, needs-user</text>
+    <text x="866" y="226" class="s">stamps: plan_approved_at, built_at,</text>
+    <text x="866" y="244" class="s">validated_at, pr_merged_at, retro_at</text>
+
+    <rect class="store" x="850" y="292" width="300" height="104"/>
+    <text x="866" y="318" class="t">Git</text>
+    <text x="866" y="338" class="s">epic branch and its worktree</text>
+    <text x="866" y="356" class="s">task branches, a worktree each</text>
+    <text x="866" y="380" class="c">../.factory-worktrees/&lt;repo&gt;/</text>
+
+    <rect class="store" x="850" y="420" width="300" height="112"/>
+    <text x="866" y="446" class="t">GitHub</text>
+    <text x="866" y="466" class="s">pull request, CI run, deploy run,</text>
+    <text x="866" y="484" class="s">in the code repo (may not be the</text>
+    <text x="866" y="502" class="s">tracker's); the driver watches runs</text>
+    <text x="866" y="520" class="c">gh run watch -R &lt;repo&gt;</text>
+
+    <rect class="store" x="230" y="500" width="270" height="104"/>
+    <text x="246" y="526" class="t">Project profile</text>
+    <text x="246" y="546" class="c">FACTORY.md</text>
+    <text x="246" y="562" class="c">.claude/settings.json</text>
+    <text x="246" y="584" class="s">gates, merge policy, allow-list</text>
+
+    <rect class="store" x="560" y="500" width="220" height="104"/>
+    <text x="576" y="526" class="t">The factory</text>
+    <text x="576" y="546" class="c">skills/ agents/ bin/</text>
+    <text x="576" y="568" class="s">linked into ~/.claude,</text>
+    <text x="576" y="586" class="s">pinned while an epic runs</text>
+  </svg>
+  </div></div>
+  <div class="key"><span><b style="color:var(--ink)">—▶</b> control</span><span><b style="color:var(--blue)">- -▶</b> reads and writes data</span><span><b style="color:var(--red)">—▶</b> the owner's touch points</span></div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap two">
+  <div class="panel">
+    <h2>One cycle of the driver</h2>
+    <div class="ring">
+      <div class="r"><b>1</b><div><h3>STOP file? orphans?</h3><p>Stop on request. Agents left live by a dead pass are marked lost.</p></div></div>
+      <div class="r"><b>2</b><div><h3>Pick: <code>koujou next</code></h3><p>The epic's step from beads and git. Parked and still unanswered: wait, polling every 60 s, no pass, up to 24 h.</p></div></div>
+      <div class="r"><b>3</b><div><h3>Daily cap, keep awake</h3><p>Over the day's cap: pause to midnight. Otherwise <code>caffeinate</code> for the pass.</p></div></div>
+      <div class="r"><b>4</b><div><h3>Run one pass</h3><p><code>claude -p</code> with the allow-list, the worktree root, and a JSON schema for the marker. Killed at 2 h.</p></div></div>
+      <div class="r"><b>5</b><div><h3>Tidy and classify</h3><p>Live stamps cleared. Rate limit or laptop sleep: retry, not counted. Two failures in a row: park.</p></div></div>
+      <div class="r hot"><b>6</b><div><h3>Act on the marker</h3><p>Then back to 1.</p></div></div>
+    </div>
+    <div class="mk">
+      <div><span class="m">CONTINUE</span><p>next pass at once</p></div>
+      <div><span class="m">WAIT</span><p><code>gh run watch</code> in the run's repo; fails fast: back off, no pass</p></div>
+      <div><span class="m">AWAITING-APPROVAL</span><p>park, dialog: Approve / Open plan / Later</p></div>
+      <div><span class="m">BLOCKED</span><p>park, dialog: what is needed, where; Done</p></div>
+      <div><span class="m">STOP</span><p>park; <code>koujou loop resume</code></p></div>
+      <div><span class="m">DONE</span><p>notify; next epic in <code>--queue</code></p></div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>What a pass does at each step</h2>
+    <div class="scroll"><table class="steps">
+      <thead><tr><th>Step</th><th>The pass</th><th>Ends</th></tr></thead>
+      <tbody>
+        <tr><td class="m">direct</td><td>Edits, runs the gate scoped to the diff, <code>koujou ship</code>. No plan, no agents.</td><td class="m">DONE</td></tr>
+        <tr><td class="m">awaiting-approval</td><td>Writes requirements, design, plan and tasks. <span class="tag o">owner</span></td><td class="m">AWAITING-APPROVAL</td></tr>
+        <tr><td class="m">wave</td><td>Builders on every ready task in parallel; each landing: accept, <code>--red</code>, fast gate.</td><td class="m">CONTINUE</td></tr>
+        <tr><td class="m">epic-review</td><td>One reviewer on the assembled branch; fixes routed to the lane's builder.</td><td class="m">CONTINUE</td></tr>
+        <tr><td class="m">validate</td><td>Full gate once; the validator uses the real product.</td><td class="m">CONTINUE</td></tr>
+        <tr><td class="m">fix</td><td>Fix-now bugs, while <code>koujou converge</code> says it converges.</td><td class="m">CONTINUE / STOP</td></tr>
+        <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch. One-way: held. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
+        <tr><td class="m">retro</td><td>Studies the run; improves the profile and the factory in its own PR.</td><td class="m">DONE</td></tr>
+        <tr><td class="m">blocked</td><td>Every task waits on an external input. <span class="tag o">supply</span></td><td class="m">BLOCKED</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <h2>Where the owner comes in, and nowhere else</h2>
+  <div class="owner">
+    <div><h3>Approve the plan</h3><p>Once per epic. A dialog with the epic, task count and budget: Approve runs <code>koujou approve</code> and the waiting loop goes on.</p></div>
+    <div><h3>Supply an external input</h3><p>A key, an account, a doc. The dialog says what and where; Done runs <code>koujou supply</code>. Never a field for the secret.</p></div>
+    <div><h3>Release a one-way decision</h3><p>Built anyway; only the merge waits. Release runs <code>koujou release</code>.</p></div>
+    <div><h3>Stop or resume</h3><p><code>koujou loop stop</code>, <code>loop resume &lt;epic&gt;</code> after a STOP, <code>koujou ask</code> to bring back a dialog after Later.</p></div>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap two">
+  <div class="panel">
+    <h2>The real runs so far</h2>
+    <div class="scroll"><table class="runs">
+      <thead><tr><th>Epic</th><th>Wall</th><th>Agents</th><th>Passes</th><th>What it taught</th></tr></thead>
+      <tbody>
+        <tr><td>koujou README (kj-07q)</td><td class="n">79 min</td><td class="n">3 · 5 min</td><td class="n">2</td><td>59 min were full test suites on a Markdown diff → Direct, fast gate</td></tr>
+        <tr><td>Orbitary tests E3</td><td class="n">55 min</td><td class="n">5 · 4 parallel</td><td class="n">18</td><td>16 empty WAIT passes, $13.56: <code>gh run watch</code> 404 in the tracker repo</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="panel">
+    <h2>What is live, what is landing</h2>
+    <div class="st">
+      <div><h3>Live</h3><p>Driver, markers, <code>koujou next</code>, Direct step, fast gate, quick test filters, trust check (PR #4, #8).</p></div>
+      <div class="p"><h3>Live since PR #9</h3><p>Waits on a park instead of exiting, dialogs, <code>koujou ask</code>, WAIT in the run's own repo with back-off, answered parks dropped, the owner's bypass setting.</p></div>
+      <div><h3>Not built</h3><p>Idle work between epics, board actions, sleep-free <code>koujou times</code>.</p></div>
+    </div>
+  </div>
+</div></div>
+
+</body></html>

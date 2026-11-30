@@ -12,12 +12,15 @@ Koujou is a software factory for Claude Code: skills (`skills/factory-*`), worke
 | `tests/` | Tier 0 static checks, tier 1 CLI tests, tier 2–3 agent scenarios (`tests/README.md`) |
 | `.claude/skills/factory-test` | The skill that runs those scenarios |
 | `CHANGELOG.md` | Every change to the factory, tied to the run that taught it, with its expected effect |
+| `LEARNINGS.md` | The lessons that held across runs, by theme |
+| `docs/design/loop-architecture.html` | The loop's architecture: processes, stores, the driver's cycle, the steps and the owner's touch points |
 
 `koujou link` symlinks `skills/*`, `agents/` and `bin/koujou` into `~/.claude` and `~/.local/bin`, so edits here are live in every session at once.
 
 ## Rules
 
 - **Test before pushing.** `tests/run.sh` must pass. For a change to what `factory-run`, `factory-plan`, `factory-ship` or the swarm protocol make the factory do (a step added, removed or reordered, who checks what, a limit), also run the demo (`/factory-test demo`) and record its numbers in `tests/README.md`. A change that only says the same thing better, adds an example or a lesson, or points at a command whose own CLI test covers it, passes on `tests/run.sh`: the demo costs a run of agents and cannot tell such a change from none. A new rule comes with a scenario or a CLI test that fails without it.
+- **Keep the architecture page true.** A change to the loop's processes, the stores they read and write, the driver's cycle, the steps `koujou next` returns, the markers or the owner's touch points updates `docs/design/loop-architecture.html` in the same change, and its "What is live" panel when a piece ships. The static check fails when a step or marker is missing from it; the rest is on the reviewer. A lesson that held across runs goes into `LEARNINGS.md` too.
 - **Every change gets a `CHANGELOG.md` entry**: what changed, the incident that taught it, and the expected effect the next retro checks.
 - **The factory must beat working by hand.** Prefer a change that removes an agent or a round trip to one that adds a check; speed is a requirement.
 - **Write like the rest of the factory**: explain the situation and the reason, edit the sentence where the guidance belongs, keep it general (a lesson, not a diary entry), and remove what no longer earns its place.

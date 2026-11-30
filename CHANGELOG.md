@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — the loop's architecture page lives in the repo
+
+- **Changed:** `docs/design/loop-architecture.html` (the wiring diagram of driver, `koujou next`, pass, agents and their stores; the driver's cycle and markers; what a pass does at each step; the owner's touch points; the real runs; what is live). `AGENTS.md` says to update it with any change to those, and `tests/static/check.py` fails when a step `koujou next` returns or a marker in `marker.schema.json` is missing from it.
+- **Why:** the owner asked for the architecture to live with the code and be kept current; it existed only as a published page.
+- **Expected effect:** the page matches the driver after every change; a new step or marker cannot land without it.
+
 ## 2026-11-29 — the owner may run passes with permission checks skipped; LEARNINGS.md
 
 - **Changed:** `koujou loop start --bypass`, `KOUJOU_PERMISSIONS=bypass`, or `{"permissions": "bypass"}` in `~/.koujou/config.json` runs each headless pass with `--dangerously-skip-permissions` instead of `--permission-mode dontAsk` and the allow-list, and skips the allow-list and trust check at start; the loop says so in its output. The default is unchanged. The guard check now allows the flag only behind that setting. `LEARNINGS.md` distils the changelog into the lessons that held across runs, by theme.
