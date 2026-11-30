@@ -208,6 +208,17 @@ for path in docs:
         if "tail -f" in line and "never `tail -f`" not in line:
             fail(f"kj-1vg.5: {path.relative_to(ROOT)} mentions `tail -f` other than to forbid it: {line.strip()[:80]}")
 
+# 12. the loop's architecture page (docs/design/loop-architecture.html) names every step koujou next returns and every
+# marker a pass can end on, so a change to either cannot land without the page.
+arch = (ROOT / "docs/design/loop-architecture.html").read_text()
+nxt_doc = (ROOT / "bin/koujou-next.py").read_text().split('"""')[1]
+for step in re.findall(r"^  ([a-z][a-z-]+)  ", nxt_doc, re.M):
+    if step not in ("done", "parked") and f'<td class="m">{step}</td>' not in arch:
+        fail(f"docs/design/loop-architecture.html: step `{step}` (bin/koujou-next.py) is not in the steps table")
+for mk in json.loads((ROOT / "skills/factory-run/marker.schema.json").read_text())["properties"]["marker"]["enum"]:
+    if f'<span class="m">{mk}</span>' not in arch:
+        fail(f"docs/design/loop-architecture.html: marker {mk} (marker.schema.json) is not in the cycle")
+
 for w in warns:
     print(f"  warn  {w}")
 for f in fails:
