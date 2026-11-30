@@ -294,7 +294,7 @@ All state is in beads and git, so a run can be picked up in a new session: `bd s
 `/factory-run <epic> --headless` is one pass of the loop driver (koujou loop): a fresh session with no one reading it, under the project's allow-list. It does everything above, with these differences.
 
 - **Start** by following *Resuming*: beads and git say where the epic stands. At the claim, stamp `koujou_commit` as in *Preflight*. Skip `koujou board start` and `koujou awake`: the loop holds them.
-- **No approved plan:** if the epic holds only a request, size it first: Direct work (`factory-plan`) is marked `lane=direct` and done now, as below. Otherwise write the plan package first (`factory-spec`, `factory-design` for lane L, `factory-plan`, its tasks under this epic), taking the recommended default for every question and recording it; notify that the plan waits for `koujou approve`, and end the pass `AWAITING-APPROVAL`. A plan already written and not approved ends the pass at once.
+- **No approved plan:** if the epic holds only a request, size it first: Direct work (`factory-plan`) is marked `lane=direct` and done now, as below. Otherwise write the plan package first (`factory-spec`, `factory-design` for lane L, `factory-plan`, its tasks under this epic), taking the recommended default for every question and recording it; end the pass `AWAITING-APPROVAL`: the loop asks the user, who approves with a click. A plan already written and not approved ends the pass at once.
 - **Direct** (`koujou next` says `direct`): no plan, stage or agent. Make the change yourself in a worktree of its own (`git worktree add <worktree-root>/<id> -b direct/<id> origin/<base>`), check it against the bead's acceptance lines (a doc by reading it), commit, and from there `koujou ship --bead <id>`: it runs the gate scoped to the diff, merges and closes the bead. End `DONE`; no retro.
 - **Never ask in chat.** Wherever this skill says to ask or tell the user, record it where the run keeps state (a `factory:needs-user` bead and gate, the notes, the report) and send it with koujou notify "<title>" "<message>"; then carry on with everything not behind it.
 <!-- protected: permissions -->
@@ -307,7 +307,7 @@ All state is in beads and git, so a run can be picked up in a new session: `bd s
 | Cut point | Final message |
 |---|---|
 | A build wave fully landed or parked, more to do; or the context is getting full (state saved in beads first) | `{"marker": "CONTINUE", "arg": "<epic>"}` |
-| Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>"}}` |
+| Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>", "repo": "<owner/name if the run is in another repository>"}}` |
 | The plan is not approved | `{"marker": "AWAITING-APPROVAL", "arg": "<epic>"}` |
 | A blocker, and no ready task left in the epic | `{"marker": "BLOCKED", "arg": "<bead>"}` |
 | Shipped and the retro done (Direct: shipped) | `{"marker": "DONE", "arg": "<epic>"}` |

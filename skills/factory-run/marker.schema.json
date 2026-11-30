@@ -11,7 +11,8 @@
       "description": "Only with WAIT: what to wait for without the model",
       "properties": {
         "kind": {"type": "string", "enum": ["ci", "deploy", "time"]},
-        "id": {"type": "string", "description": "A GitHub Actions run id (ci, deploy) or an ISO 8601 time (time)"}
+        "id": {"type": "string", "description": "A GitHub Actions run id (ci, deploy) or an ISO 8601 time (time)"},
+        "repo": {"type": "string", "description": "owner/name of the repository the run is in, when it is not the project's own (code kept apart from the tracker)"}
       },
       "required": ["kind", "id"],
       "additionalProperties": false

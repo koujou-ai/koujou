@@ -79,7 +79,7 @@ bd gate list
 bd gate resolve <gate-id>
 ```
 
-A gated issue drops out of `bd ready` until the gate is resolved. Use gates for: a stuck task, a `factory:needs-user` input, a `factory:one-way` hold, plan approval. The user resolves them without a chat: `koujou approve <epic>`, `koujou supply <bead>`, `koujou release <bead>`.
+A gated issue drops out of `bd ready` until the gate is resolved. Use gates for: a stuck task, a `factory:needs-user` input, a `factory:one-way` hold, plan approval. Without a chat the user answers with a click in the loop's dialog (Approve, Done, Release), which runs `koujou approve <epic>`, `koujou supply <bead>` or `koujou release <bead>`, so a needs-user bead says what is needed and where it goes; `koujou ask` brings the dialog back.
 
 ## Worktrees
 

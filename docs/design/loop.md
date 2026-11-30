@@ -37,15 +37,16 @@ Non-goals for v1: board write actions, a cloud runner, a canary project, scripte
 `bin/koujou-loop.py`, about 150 lines, run in tmux or under launchd, with keep-awake on:
 
 ```
-koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H]
-koujou loop status | stop | log
+koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--idle-hours H]
+koujou loop status | stop | log | resume <epic>
+koujou ask [<epic>]
 ```
 
 Each cycle:
 1. Take the project lock (one loop per project). Check the STOP file.
 2. **Clean up orphans:** any `agent_live` entry left by a pass that is gone is ended with outcome `lost` (so the board and
    `koujou status` never show ghost agents), and its task returns to ready.
-3. `koujou next` says what the epic needs (below). If nothing is approved, do idle work or exit.
+3. `koujou next` says what the epic needs (below). If it waits on the owner, wait (below); if nothing is approved, exit.
 4. Run one pass: `claude -p "/factory-run <epic> --headless" --output-format json --json-schema <marker schema>
    --permission-mode dontAsk` with the project's validated allow-list, under a wall-clock timer longer than a builder's box
    (default 2 h), killing the process group on overrun.
@@ -55,10 +56,10 @@ Each cycle:
 |---|---|
 | `CONTINUE` (a wave landed, or the context is getting full) | next pass now |
 | `WAIT <kind> <id\|time>` (CI, a deploy, a time) | waits without the model (`gh run watch`, a timer), then next pass |
-| `AWAITING-APPROVAL <epic>` | parks the epic, notifies, takes the next queued epic |
-| `BLOCKED <bead>` (only when no ready task is left in the epic) | parks the epic, notifies, next epic |
+| `AWAITING-APPROVAL <epic>` | parks the epic, asks the owner, takes the next queued epic or waits |
+| `BLOCKED <bead>` (only when no ready task is left in the epic) | parks the epic, asks the owner, next epic or waits |
 | `DONE <epic>` (shipped, retro done) | notifies, next epic or idle work |
-| `STOP <reason>` (over budget, not converging) | parks the epic, notifies, next epic |
+| `STOP <reason>` (over budget, not converging) | parks the epic, notifies, next epic or waits for `koujou loop resume` |
 
 **A failed pass is classified before it is retried:** a usage cap or overload → sleep until the reset, not a failure; a
 timeout during which the machine slept (wall-clock far ahead of monotonic time) → retry, not counted; anything else →
@@ -105,13 +106,23 @@ koujou release <bead>          # a held one-way slice may merge
 koujou loop status             # what is running: epic, step, agents vs their box, last marker, git state
 ```
 
-Each parked epic is picked up again at the next cycle after its gate resolves; an approved plan whose base moved is
-re-grounded first. Notifications (macOS notification, plus the board) for: plans ready, a blocker, a one-way hold, STOP,
+The loop does not exit on a park. It waits, asking `koujou next` (one beads read, no pass) every minute, and picks the
+epic up once its gate resolves; with `--queue` other epics run meanwhile. A park unanswered for `--idle-hours` (24) ends
+the loop with a notification; the lock, the STOP file and keep-awake hold while it waits (keep-awake is released until
+the next pass). An approved plan whose base moved is re-grounded first.
+
+**The owner answers with a click.** On a park the loop starts `koujou ask <epic>` detached: on macOS a dialog titled with
+the project, saying what waits (the epic, its tasks and budget; the input needed and where it goes; the held change), with
+Approve / Open plan / Later, Done / Later or Release / Later. The answer button runs `koujou approve`, `supply` or
+`release` (and starts a loop if none is running); Later leaves the park and its notification; a dialog left alone gives
+up after 30 minutes. Never a text field: a secret goes where the bead says. Without osascript, or with
+`KOUJOU_NOTIFY=log`, the notification names the command instead. `koujou ask` brings a dialog back. Notifications (macOS notification, plus the board) for: plans ready, a blocker, a one-way hold, STOP,
 DONE, and the daily cap. Next slice: a read-only Owner inbox and Now strip on the board; board actions last.
 
-### Idle work
+### Idle work (not built)
 
-When nothing approved is left: draft the next plan packages (at most one batch) and run `koujou tidy`. No scouting.
+The design had the loop draft the next plan packages and run `koujou tidy` when nothing approved is left; the driver
+exits instead, unless a parked epic waits on the owner.
 
 ### Self-improvement without drift
 
