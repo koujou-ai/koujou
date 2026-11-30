@@ -2,7 +2,7 @@
 """koujou loop start [--epic <id> | --queue] [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--bypass] [--foreground] | status | stop [--now] | log [-n N] | resume <epic> | ask [<epic>] | running
 
 The driver (docs/design/loop.md): re-runs `claude -p "/factory-run <epic> --headless"` with a fresh context, one pass at
-a time, until the epic is done or the loop is stopped, with all state on disk. A parked epic does not end the loop: it
+a time (each told the step `koujou next` gave: --step), until the epic is done or the loop is stopped, with all state on disk. A parked epic does not end the loop: it
 waits, re-asking `koujou next` (no pass) every KOUJOU_LOOP_POLL_SECONDS (60), and goes on once the park is answered
 (approve, supply, release, or `koujou loop resume` for a STOP); after --idle-hours (KOUJOU_LOOP_IDLE_HOURS, 24) with
 nothing answered it notifies and exits. On a park it asks the owner: a macOS dialog (`koujou loop ask`, detached) whose
@@ -332,10 +332,13 @@ class Loop:
         return self.epic, n or {"epic": self.epic, "step": "unknown (no koujou next)"}
 
     # --- one pass ----------------------------------------------------------------------------------------------------
-    def run_pass(self, epic):
-        prompt, env, fac = f"/factory-run {epic} --headless", None, self.factory
+    def run_pass(self, epic, step=None):
+        # The step koujou next gave goes with the pass, so it reads that step's file (skills/factory-run/steps) and not
+        # all of them; beads still decide where the epic stands.
+        hint = f" --step {step}" if re.fullmatch(r"[a-z][a-z-]*", str(step or "")) else ""
+        prompt, env, fac = f"/factory-run {epic} --headless{hint}", None, self.factory
         if fac:
-            prompt = (f"Read and follow {fac}/skills/factory-run/SKILL.md with arguments: {epic} --headless. Use the factory "
+            prompt = (f"Read and follow {fac}/skills/factory-run/SKILL.md with arguments: {epic} --headless{hint}. Use the factory "
                       f"under test: read skills from {fac}/skills and worker definitions from {fac}/agents (not from "
                       f"~/.claude, which may hold an older install); `koujou` on the PATH is {fac}/bin/koujou.")
             env = {**os.environ, "PATH": f"{fac}/bin{os.pathsep}{os.environ.get('PATH', '')}"}
@@ -633,7 +636,7 @@ class Loop:
             step = nxt.get("step") if isinstance(nxt, dict) else None
             self.state(status="pass running", epic=epic, step=step, detail=(nxt or {}).get("detail"))
             say(f"pass {self.passes + 1} on {epic} (step: {step})")
-            r = self.run_pass(epic)
+            r = self.run_pass(epic, step)
             self.tidy(epic)
             kind, detail, m = self.classify(r)
             base = {"epic": epic, "step": step, "duration_s": round(r["mono"], 1)}

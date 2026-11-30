@@ -2,6 +2,13 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-29 — a pass reads its own step; one contract with the board
+
+- **Changed:** `factory-run` is a core `SKILL.md` (lean rules, preflight, time stamps, stuck, waiting on the user, headless) and three step files, `skills/factory-run/steps/build.md`, `validate.md` and `ship.md`, with the text moved, not rewritten. `koujou loop` gives each pass the step `koujou next` returned (`--step`), and the pass reads that step's file. `bin/contract.json` holds what koujou and koujou-ui must agree on (time boxes, stage stamps, the held and awaiting-merge labels, the budget formula's numbers) with budget cases both repositories run; `koujou-spawned.py`, `-budget.py` (new `figures()`) and `-next.py` read it, and `scripts/loosening-check.sh` watches it.
+- **Why:** an architecture audit, not a run. Every headless pass read all of `factory-run` (about 8,500 words) to do one step, and the board's copies of the factory's constants were kept in step by hand: its budget counted decision beads as planned work, so an epic of five tasks and two decisions showed 21 agents and 7 hours where `koujou budget` said 15 and 5.
+- **Tests:** static check 13 (every `koujou next` step is in the steps table, the step files hold their sections, none has drifted back into the core) and 14 (the budget cases; the board's copy equals this file when a koujou-ui checkout is beside this one or `KOUJOU_UI` names it); a CLI check that the pass prompt carries `--step`. The demo has not been run on the split: it is owed before this is pushed.
+- **Expected effect:** a wave pass reads about 6,500 words of `factory-run` and a ship pass about 4,400, instead of 8,500; a chat run reads the same text as before, a file at a time. The board and `koujou budget` show the same budget for every run. The next retro checks that no pass skipped a rule that now sits in a step file (a pass acting on a step without reading its file would show as a missing stamp or check).
+
 ## 2026-11-29 — the loop's architecture page lives in the repo
 
 - **Changed:** `docs/design/loop-architecture.html` (the wiring diagram of driver, `koujou next`, pass, agents and their stores; the driver's cycle and markers; what a pass does at each step; the owner's touch points; the real runs; what is live). `AGENTS.md` says to update it with any change to those, and `tests/static/check.py` fails when a step `koujou next` returns or a marker in `marker.schema.json` is missing from it.

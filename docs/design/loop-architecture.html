@@ -71,7 +71,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
 
 <div class="band"><div class="wrap">
   <h1>One driver, one headless pass at a time, beads as the only memory</h1>
-  <p class="sub"><code>koujou loop</code> holds no plan of its own. Each cycle it asks <code>koujou next</code> what the epic needs, starts one <code>claude -p "/factory-run &lt;epic&gt; --headless"</code>, and acts on the one marker the pass returns. Everything a pass learns is written to beads and git, so a dead pass, a sleeping laptop or a new pass loses nothing.</p>
+  <p class="sub"><code>koujou loop</code> holds no plan of its own. Each cycle it asks <code>koujou next</code> what the epic needs, starts one <code>claude -p "/factory-run &lt;epic&gt; --headless --step &lt;step&gt;"</code> (the pass reads the skill's core and that step's file in <code>skills/factory-run/steps/</code>, not every step), and acts on the one marker the pass returns. Everything a pass learns is written to beads and git, so a dead pass, a sleeping laptop or a new pass loses nothing.</p>
 </div></div>
 
 <div class="band" style="padding-top:0"><div class="wrap panel">
@@ -123,7 +123,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <rect class="proc" x="230" y="280" width="270" height="164"/>
     <text x="246" y="306" class="t">Headless pass</text>
     <text x="246" y="326" class="c">claude -p "/factory-run</text>
-    <text x="246" y="342" class="c">  &lt;epic&gt; --headless"</text>
+    <text x="246" y="342" class="c">  &lt;epic&gt; --headless --step …"</text>
     <text x="246" y="366" class="s">the orchestrator does one step:</text>
     <text x="246" y="384" class="s">spawns agents, koujou accept,</text>
     <text x="246" y="402" class="s">gates, ship; ends on a marker</text>
