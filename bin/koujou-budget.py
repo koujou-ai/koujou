@@ -19,6 +19,11 @@ import sys
 from datetime import datetime, timezone
 
 
+# The formula's numbers, shared with the board (koujou-ui), which draws the same budget: bin/contract.json.
+CONTRACT = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())
+B = CONTRACT["budget"]
+
+
 def bd(*a):
     out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
     if out.returncode != 0:
@@ -78,24 +83,32 @@ def check(args):
     return compute(holder, issues)
 
 
-def compute(holder, issues):
-    """(over, line) from the run's holder (epic or run record) and its issues, already read."""
+def figures(holder, issues, limit=profile, now=None):
+    """The budget's numbers from the run's holder (epic or run record) and its issues, already read: {planned, runs,
+    agents, hours, used_h}. `limit` reads a profile limit by name; `now` is the clock for a run still open. The board
+    computes the same (koujou-ui server/data.js): both run the budget_cases in bin/contract.json."""
     meta = (holder or {}).get("metadata") or {}
-
-    planned = sum(1 for d in issues if d.get("issue_type") not in ("bug", "decision") and "factory:decision" not in (d.get("labels") or []))
+    planned = sum(1 for d in issues if d.get("issue_type") not in B["unplanned_types"]
+                  and not set(B["unplanned_labels"]) & set(d.get("labels") or []))
     runs = sum(num((d.get("metadata") or {}).get("agent_runs")) for d in issues) + num(meta.get("agent_runs"))
-    agents = int(real(meta.get("agent_budget")) or profile("max_agent_runs") or max(10, 3 * planned))
-    hours = real(meta.get("time_budget_h")) or profile("time_budget_hours") or max(4, planned)
+    agents = int(real(meta.get("agent_budget")) or limit(B["profile_agents"]) or max(B["min_agents"], B["agents_per_task"] * planned))
+    hours = real(meta.get("time_budget_h")) or limit(B["profile_hours"]) or max(B["min_hours"], B["hours_per_task"] * planned)
     hours = int(hours) if float(hours).is_integer() else hours
 
     start = ts(meta.get("claimed_at")) or ts((holder or {}).get("started_at"))
-    end = ts((holder or {}).get("closed_at")) or datetime.now(timezone.utc)
+    end = ts((holder or {}).get("closed_at")) or now or datetime.now(timezone.utc)
     elapsed = 0
     if start:
         elapsed = (end - start).total_seconds() - num(meta.get("waited_s"))
         if ts(meta.get("waiting_since")):
             elapsed -= (end - ts(meta["waiting_since"])).total_seconds()
-    used_h = max(0, elapsed) / 3600
+    return {"planned": planned, "runs": runs, "agents": agents, "hours": hours, "used_h": max(0, elapsed) / 3600}
+
+
+def compute(holder, issues):
+    """(over, line) from the run's holder (epic or run record) and its issues, already read."""
+    f = figures(holder, issues)
+    planned, runs, agents, hours, used_h = f["planned"], f["runs"], f["agents"], f["hours"], f["used_h"]
 
     over = []
     if runs > agents:

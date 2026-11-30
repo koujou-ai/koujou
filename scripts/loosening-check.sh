@@ -13,7 +13,7 @@ exec python3 - "$1" "$2" <<'PY'
 import re, subprocess, sys
 
 base, head = sys.argv[1:3]
-WATCHED = re.compile(r"^(skills/.*\.md|agents/.*\.md|bin/koujou(-budget\.py|-spawned\.py|-converge\.py)?)$")
+WATCHED = re.compile(r"^(skills/.*\.md|agents/.*\.md|bin/contract\.json|bin/koujou(-budget\.py|-spawned\.py|-converge\.py)?)$")
 OPEN, CLOSE = re.compile(r"<!--\s*protected:"), re.compile(r"<!--\s*/protected\s*-->")
 LIMIT = re.compile(r"budget|max_|time box|minutes|agents?\b|builders?|reviewers?|per task|at least|BOX", re.I)
 

@@ -27,7 +27,8 @@ def front(path):
 
 skills = {p.parent.name: p for p in sorted(ROOT.glob("skills/*/SKILL.md"))}
 agents = {p.stem: p for p in sorted(ROOT.glob("agents/*.md"))}
-docs = [*skills.values(), *agents.values(), *sorted(ROOT.glob("skills/factory/reference/*.md")), ROOT / "README.md"]
+steps = sorted(ROOT.glob("skills/factory-run/steps/*.md"))
+docs = [*skills.values(), *agents.values(), *sorted(ROOT.glob("skills/factory/reference/*.md")), *steps, ROOT / "README.md"]
 
 # 1. frontmatter
 for name, path in {**skills, **agents}.items():
@@ -190,10 +191,11 @@ if baseline is not None and words > baseline + WORD_MARGIN:
 
 # 11. trivial work does not pay for the whole run (kj-1vg): the Direct marker koujou next reads is the one planning sets,
 # the headless pass knows the step, profiles have a Fast gate row, and no skill tells a session to tail a running gate.
-plan_text, run_text = skills["factory-plan"].read_text(), skills["factory-run"].read_text()
+plan_text, run_core = skills["factory-plan"].read_text(), skills["factory-run"].read_text()
+run_text = run_core + "".join(p.read_text() for p in steps)
 if '"lane"' not in (ROOT / "bin/koujou-next.py").read_text() or not all("lane=direct" in skills[s].read_text() for s in ("factory", "factory-plan", "factory-run")):
     fail("kj-1vg.1: the Direct marker (metadata lane=direct) must be read by bin/koujou-next.py and named in factory, factory-plan and factory-run")
-headless = run_text.split("## Headless", 1)[-1]
+headless = run_core.split("## Headless", 1)[-1]
 if "`direct`" not in headless or "koujou ship --bead" not in headless:
     fail("kj-1vg.1: factory-run's Headless section must say what a pass does on a `direct` step (koujou ship --bead)")
 for path in (ROOT / "skills/factory/reference/profile-template.md", ROOT / "FACTORY.md"):
@@ -218,6 +220,50 @@ for step in re.findall(r"^  ([a-z][a-z-]+)  ", nxt_doc, re.M):
 for mk in json.loads((ROOT / "skills/factory-run/marker.schema.json").read_text())["properties"]["marker"]["enum"]:
     if f'<span class="m">{mk}</span>' not in arch:
         fail(f"docs/design/loop-architecture.html: marker {mk} (marker.schema.json) is not in the cycle")
+
+# 13. factory-run is read a step at a time: every step koujou next returns is in the skill's steps table, the files the
+# table names exist and hold their sections, no step's text has drifted back into the core, and the loop names the step.
+table = run_core.split("## The steps", 1)[-1].split("\n## ", 1)[0]
+rows = [r for r in table.splitlines() if r.startswith("| `")]
+for step in re.findall(r"^  ([a-z][a-z-]+)  ", nxt_doc, re.M):
+    if step not in ("done", "parked") and not any(f"`{step}`" in r.split("|")[1] for r in rows):
+        fail(f"skills/factory-run/SKILL.md: step `{step}` (bin/koujou-next.py) is not in the steps table")
+for name, heads in (("build", ("## 1. Build waves",)), ("validate", ("## 2. ", "## 3. Validate", "## 4. Triage", "### The fix loop")),
+                    ("ship", ("## 5. Report and ship", "## 6. Retro"))):
+    f = ROOT / "skills/factory-run/steps" / f"{name}.md"
+    body = f.read_text() if f.exists() else ""
+    if f"factory-run/steps/{name}.md" not in table:
+        fail(f"skills/factory-run/SKILL.md: the steps table does not name steps/{name}.md")
+    for h in heads:
+        if h not in body:
+            fail(f"skills/factory-run/steps/{name}.md: section '{h}' is missing")
+        if h in run_core:
+            fail(f"skills/factory-run/SKILL.md: section '{h}' belongs in steps/{name}.md (every pass reads the core)")
+if "--step" not in headless or "--headless{hint}" not in (ROOT / "bin/koujou-loop.py").read_text():
+    fail("factory-run's Headless section and bin/koujou-loop.py must both carry the step (--step) a pass starts at")
+
+# 14. the contract with the board (bin/contract.json): the budget formula gives what its cases say (koujou-ui runs the
+# same cases against its own code), and where a koujou-ui checkout is beside this one (or KOUJOU_UI names one) its copy
+# is this file. The board once counted decision beads as planned work, which koujou never did.
+import importlib.util, os
+from datetime import datetime, timezone
+contract_file = ROOT / "bin/contract.json"
+contract = json.loads(contract_file.read_text())
+spec = importlib.util.spec_from_file_location("koujou_budget", ROOT / "bin/koujou-budget.py")
+budget = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(budget)
+for case in contract["budget_cases"]:
+    now = datetime.strptime(case["now"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    got = budget.figures(case["holder"], case["issues"], limit=case["profile"].get, now=now)
+    got = {**got, "used_h": round(got["used_h"], 1), "over": got["runs"] > got["agents"] or got["used_h"] > got["hours"]}
+    if got != case["expect"]:
+        fail(f"bin/contract.json: budget case {case['name']!r}: koujou budget gives {got}, the case expects {case['expect']}")
+ui = [pathlib.Path(p) for p in (os.environ.get("KOUJOU_UI"), ROOT.parent / "koujou-ui") if p]
+ui_copy = next((p / "server/contract.json" for p in ui if (p / "server").is_dir()), None)
+if ui_copy is None:
+    print("  contract: no koujou-ui checkout beside this one (set KOUJOU_UI to compare its copy)")
+elif not ui_copy.exists() or json.loads(ui_copy.read_text()) != contract:
+    fail(f"bin/contract.json and {ui_copy} differ: the board reads its copy; change both together")
 
 for w in warns:
     print(f"  warn  {w}")

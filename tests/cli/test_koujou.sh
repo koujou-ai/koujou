@@ -688,7 +688,7 @@ PY
 
 script "$(mark CONTINUE "$lep")" "$(mark DONE "$lep")"; runloop
 check "kj-po8.2: CONTINUE runs the next pass at once, DONE ends the epic, one log line each" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 0 ] && '"$(declare -f logok loopd)"'; logok CONTINUE:continue DONE:done' "$FC" "$WORK/loop.rc"
-check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions unless the owner chose bypass" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" && [ "$(grep -c -- "\"--dangerously-skip-permissions\"" "$2")" = 1 ] && grep -q "if self.bypass:" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
+check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions unless the owner chose bypass" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --step "*" --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" && [ "$(grep -c -- "\"--dangerously-skip-permissions\"" "$2")" = 1 ] && grep -q "if self.bypass:" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
 check "kj-po8.5: the --json-schema a pass gets has no \$schema line (claude rejects the 2020-12 meta-schema)" bash -c '! head -1 "$0/args" | grep -q "json-schema.org"' "$FC"
 check "kj-po8.5: a pass may write in the task worktrees: an absolute Edit rule for <repo>/../.factory-worktrees/<repo-name>" bash -c 'grep -q -- "--allowedTools Edit(/$1/.factory-worktrees/loop/\*\*)" "$0/args"' "$FC" "$(cd "$LP/.." && pwd -P)"
 check "kj-po8.2: DONE notifies" grep -q "$lep done" "$KOUJOU_STATE/notifications.log"
@@ -730,7 +730,7 @@ check "kj-po8.2: --max-passes stops the loop after that many passes" bash -c '[ 
 # --factory: a test points each pass at another koujou checkout's skills, workers and CLI, not the ones in ~/.claude
 OF="$WORK/otherfactory"; mkdir -p "$OF/skills/factory-run" "$OF/bin" && touch "$OF/skills/factory-run/SKILL.md" && printf '#!/bin/bash\n' > "$OF/bin/koujou" && chmod +x "$OF/bin/koujou"
 script "$(mark DONE "$lep")"; printf 'command -v koujou > "%s/koujou.path"\n' "$FC" > "$FC/1.sh"; runloop --factory "$OF"
-check "kj-po8.5: --factory makes the pass read that checkout's factory-run, workers and CLI (prompt, --add-dir, PATH)" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p Read and follow $1/skills/factory-run/SKILL.md with arguments: $2 --headless."*"$1/agents"* ]] && [[ "$l" == *"--permission-mode dontAsk "*" --add-dir $1"* ]] && [ "$(cat "$0/koujou.path")" = "$1/bin/koujou" ]' "$FC" "$(cd "$OF" && pwd -P)" "$lep"
+check "kj-po8.5: --factory makes the pass read that checkout's factory-run, workers and CLI (prompt, --add-dir, PATH)" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p Read and follow $1/skills/factory-run/SKILL.md with arguments: $2 --headless --step "*". Use the factory"*"$1/agents"* ]] && [[ "$l" == *"--permission-mode dontAsk "*" --add-dir $1"* ]] && [ "$(cat "$0/koujou.path")" = "$1/bin/koujou" ]' "$FC" "$(cd "$OF" && pwd -P)" "$lep"
 script "$(mark DONE "$lep")"; KOUJOU_FACTORY="$WORK/nofactory" runloop
 check "kj-po8.5: KOUJOU_FACTORY naming a directory that is not a koujou checkout runs no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && [ "$(cat "$1")" != 0 ] && grep -q "not a koujou checkout" "$2"' "$FC" "$WORK/loop.rc" "$WORK/loop.out"
 
@@ -777,6 +777,7 @@ printf 'printf %s > "%s/next.json"\n' "'[{\"epic\":\"qa\",\"step\":\"awaiting-ap
 printf 'printf %s > "%s/next.json"\n' "'[{\"epic\":\"qa\",\"step\":\"awaiting-approval\"},{\"epic\":\"qb\",\"step\":\"done\"}]'" "$FC" > "$FC/2.sh"
 (PATH="$FC/bin:$PATH" KOUJOU_NEXT="$FC/bin/next" timeout 60 "$K" loop start --queue --foreground > "$WORK/loop.out" 2>&1)
 check "kj-po8.2: --queue parks an epic awaiting approval, takes the next queued one, and stops when nothing is left" bash -c '[ "$(cat "$0/count")" = 2 ] && sed -n 2p "$0/args" | grep -q "^-p /factory-run qb --headless" && grep -q "nothing approved" "$1"' "$FC" "$WORK/loop.out"
+check "a pass is told the step koujou next gave (--step), so it reads that step's file and not every step" bash -c 'sed -n 1p "$0/args" | grep -q "^-p /factory-run qa --headless --step wave --output-format" && sed -n 2p "$0/args" | grep -q "^-p /factory-run qb --headless --step wave --output-format"' "$FC"
 
 # daily cap: pause with a notification instead of running another pass
 script "$(mark DONE "$lep")"; runloop; rm -f "$FC/count"

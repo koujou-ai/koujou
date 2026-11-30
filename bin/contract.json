@@ -1,0 +1,289 @@
+{
+ "about": "What koujou and koujou-ui must agree on. koujou reads this file (bin/koujou-spawned.py, -budget.py, -next.py); koujou-ui keeps a copy at server/contract.json. Change both in one go: each repository's tests fail when the copies differ, and both run budget_cases.",
+ "boxes": {
+  "builder": 60,
+  "reviewer": 30,
+  "epic-review": 45,
+  "validator": 60,
+  "tester": 60,
+  "scout": 20,
+  "security": 30
+ },
+ "default_box": 60,
+ "done_stamp": {
+  "builder": "built_at",
+  "reviewer": "reviewed_at",
+  "validator": "validated_at"
+ },
+ "labels": {
+  "held": [
+   "factory:stuck",
+   "factory:needs-user"
+  ],
+  "awaiting_merge": "factory:awaiting-merge",
+  "run": "factory:run"
+ },
+ "budget": {
+  "agents_per_task": 3,
+  "min_agents": 10,
+  "hours_per_task": 1,
+  "min_hours": 4,
+  "unplanned_types": [
+   "bug",
+   "decision"
+  ],
+  "unplanned_labels": [
+   "factory:decision"
+  ],
+  "profile_agents": "max_agent_runs",
+  "profile_hours": "time_budget_hours"
+ },
+ "budget_cases": [
+  {
+   "name": "defaults: 3 agents a planned task (at least 10), an hour a task (at least 4); a bug is not planned",
+   "now": "2026-11-20T11:00:00Z",
+   "profile": {},
+   "holder": {
+    "metadata": {
+     "claimed_at": "2026-11-20T10:00:00Z",
+     "agent_runs": "2"
+    }
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "1"
+     }
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "2"
+     }
+    },
+    {
+     "issue_type": "bug",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "1"
+     }
+    }
+   ],
+   "expect": {
+    "planned": 2,
+    "runs": 6,
+    "agents": 10,
+    "hours": 4,
+    "used_h": 1.0,
+    "over": false
+   }
+  },
+  {
+   "name": "decisions are not planned work, by type or by label",
+   "now": "2026-11-20T12:30:00Z",
+   "profile": {},
+   "holder": {
+    "metadata": {
+     "claimed_at": "2026-11-20T10:00:00Z"
+    }
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "decision",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [
+      "factory:decision"
+     ],
+     "metadata": {}
+    }
+   ],
+   "expect": {
+    "planned": 5,
+    "runs": 0,
+    "agents": 15,
+    "hours": 5,
+    "used_h": 2.5,
+    "over": false
+   }
+  },
+  {
+   "name": "the owner's raise on the epic wins over the profile; one agent too many is over",
+   "now": "2026-11-20T10:30:00Z",
+   "profile": {
+    "max_agent_runs": 20,
+    "time_budget_hours": 8
+   },
+   "holder": {
+    "metadata": {
+     "claimed_at": "2026-11-20T10:00:00Z",
+     "agent_budget": "3",
+     "time_budget_h": "1.5",
+     "agent_runs": "1"
+    }
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "3"
+     }
+    }
+   ],
+   "expect": {
+    "planned": 1,
+    "runs": 4,
+    "agents": 3,
+    "hours": 1.5,
+    "used_h": 0.5,
+    "over": true
+   }
+  },
+  {
+   "name": "the profile's limits apply when the epic sets none; over on time alone",
+   "now": "2026-11-20T13:00:00Z",
+   "profile": {
+    "max_agent_runs": 20,
+    "time_budget_hours": 2.5
+   },
+   "holder": {
+    "metadata": {
+     "claimed_at": "2026-11-20T10:00:00Z"
+    }
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "2"
+     }
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    }
+   ],
+   "expect": {
+    "planned": 2,
+    "runs": 2,
+    "agents": 20,
+    "hours": 2.5,
+    "used_h": 3.0,
+    "over": true
+   }
+  },
+  {
+   "name": "time waiting on the owner does not count: waited_s, and a wait still open",
+   "now": "2026-11-20T20:00:00Z",
+   "profile": {},
+   "holder": {
+    "metadata": {
+     "claimed_at": "2026-11-20T10:00:00Z",
+     "waited_s": "7200",
+     "waiting_since": "2026-11-20T17:00:00Z"
+    }
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    },
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {}
+    }
+   ],
+   "expect": {
+    "planned": 6,
+    "runs": 0,
+    "agents": 18,
+    "hours": 6,
+    "used_h": 5.0,
+    "over": false
+   }
+  },
+  {
+   "name": "a closed run's clock stops at closed_at; with no claimed_at it starts at started_at",
+   "now": "2026-11-25T00:00:00Z",
+   "profile": {},
+   "holder": {
+    "started_at": "2026-11-20T10:00:00Z",
+    "closed_at": "2026-11-20T13:30:00Z",
+    "metadata": {}
+   },
+   "issues": [
+    {
+     "issue_type": "task",
+     "labels": [],
+     "metadata": {
+      "agent_runs": "11"
+     }
+    }
+   ],
+   "expect": {
+    "planned": 1,
+    "runs": 11,
+    "agents": 10,
+    "hours": 4,
+    "used_h": 3.5,
+    "over": true
+   }
+  }
+ ]
+}

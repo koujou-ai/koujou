@@ -19,10 +19,12 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+# bin/contract.json is what koujou and the board (koujou-ui) must agree on; each repository's tests hold the copies equal.
+CONTRACT = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())
 # Time boxes in minutes, by role: what `koujou status` and `koujou ready` hold each live agent to.
-BOX = {"builder": 60, "reviewer": 30, "epic-review": 45, "validator": 60, "tester": 60, "scout": 20, "security": 30}
+BOX = CONTRACT["boxes"]
 # A role is over once its stage is stamped later than the spawn, so a forgotten `koujou reported` is not a false alarm.
-DONE_STAMP = {"builder": "built_at", "reviewer": "reviewed_at", "validator": "validated_at"}
+DONE_STAMP = CONTRACT["done_stamp"]
 
 
 OUTCOMES = ("done", "blocked", "fail", "pass", "withdrawn", "lost")  # withdrawn: continued, then not used (kj-vfd);

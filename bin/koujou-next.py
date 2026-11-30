@@ -29,8 +29,9 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).parent
-DONE_LABEL = "factory:awaiting-merge"
-HELD = {"factory:stuck", "factory:needs-user"}
+_LABELS = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())["labels"]  # shared with the board
+DONE_LABEL = _LABELS["awaiting_merge"]
+HELD = set(_LABELS["held"])
 OUT = {"factory:deferred"}
 
 
