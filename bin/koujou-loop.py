@@ -330,10 +330,11 @@ class Loop:
         cmd = [*shlex.split(os.environ.get("KOUJOU_CLAUDE") or "claude"), "-p", prompt,
                "--output-format", "json", "--json-schema", schema_arg()]
         wt = worktree_root()  # the task worktrees: a project allow rule never reaches them (/ is the project root there)
+        dirs, rules = lib.load("allowlist").headless(project())  # the profile's commands and, outside the project, its docs
         if self.bypass:
-            cmd += ["--dangerously-skip-permissions", "--add-dir", wt]
+            cmd += ["--dangerously-skip-permissions", "--add-dir", wt, *dirs]
         else:
-            cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, "--allowedTools", f"Edit(/{wt}/**)"]
+            cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, *dirs, "--allowedTools", f"Edit(/{wt}/**)", *rules]
         if fac:
             cmd += ["--add-dir", fac]
         settings = project() / ".claude" / "settings.json"

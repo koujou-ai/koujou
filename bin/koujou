@@ -15,6 +15,7 @@
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou next <epic-id> | --label factory:pass-<n> | --queue [--json]   the epic's next step (approval, wave, review, validate, fix, ship, retro, done, blocked, parked), from beads and git
 #   koujou wait <epic-id> start|end   time a run spends stopped, waiting on you
+#   koujou clean <epic-id> | --label <label> [--dry-run]   remove the run's scratch folders (<worktree root>/_scratch/<id>), nothing else
 #   koujou loop start --epic <id> | --queue [--max-passes N] [--pass-hours H] [--idle-hours H] [--factory <dir>] [--foreground] | status | stop [--now] | log | resume <epic>
 #                      run the factory without a chat: one headless factory-run pass at a time, acting on each pass's marker;
 #                      a parked epic is waited on (re-checked every minute, up to --idle-hours, default 24) and goes on once answered
@@ -200,6 +201,11 @@ cmd_times() { # where a run's time went, read from beads
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
   command -v python3 >/dev/null 2>&1 || { say "koujou times needs python3."; exit 1; }
   python3 "$SRC/bin/koujou-times.py" "$@"
+}
+
+cmd_clean() { # remove a run's scratch folders under the worktree root; a headless pass has no rm
+  command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
+  python3 "$SRC/bin/koujou-clean.py" "$@"
 }
 
 cmd_accept() { # run tasks' acceptance commands (beads metadata `accept`) in the current directory
@@ -713,7 +719,7 @@ cmd_doctor() {
 }
 
 case "${1:-}" in   # every command that reads or writes beads looks for the tracker first
-  times|accept|wait|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp) find_tracker;;
+  times|accept|wait|clean|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp) find_tracker;;
 esac
 case "${1:-}" in
   init) shift; cmd_init "$@";;
@@ -721,6 +727,7 @@ case "${1:-}" in
   times) shift; cmd_times "$@";;
   accept) shift; cmd_accept "$@";;
   wait) shift; cmd_wait "$@";;
+  clean) shift; cmd_clean "$@";;
   awake) shift; cmd_awake "$@";;
   ready) shift; cmd_ready "$@";;
   spawned) shift; cmd_spawned "$@";;

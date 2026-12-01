@@ -17,6 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import koujou_lib as lib  # noqa: E402
+
 SETTINGS = Path(".claude/settings.json")
 LOCAL = Path(".claude/settings.local.json")
 # What a factory run needs: its tools, the tracker, git and GitHub, its own command, file edits in the repo and in
@@ -31,9 +34,11 @@ BASE = [
 ]
 
 
-def profile_commands(path=Path("FACTORY.md")):
+def profile_commands(path=None):
     """Allow rules for the profile's gate and test commands: each simple command of a `## Commands` row named Gate,
-    Test, Lint, Typecheck, Build or Worktree setup (a placeholder `<...>` is skipped)."""
+    Test, Lint, Typecheck, Build or Worktree setup (a placeholder `<...>` is skipped). The profile is found as every
+    helper finds it (a nested code repository reads the workspace's), not only in the current directory."""
+    path = path or lib.profile_file() or Path("FACTORY.md")
     try:
         text = path.read_text()
     except OSError:
@@ -50,6 +55,24 @@ def profile_commands(path=Path("FACTORY.md")):
                 rules += [f"Bash({part})", f"Bash({part} *)"] + ([f"Bash({words[0]} *)"] if words else [])
                 # the program itself (npm, node, pytest…): reviewers and validators run it in other forms in worktrees
     return rules
+
+
+def headless(project):
+    """(directories, allow rules) a headless pass gets on its command line, beyond the project's settings file (kj-2c4):
+    the profile's commands as they read now (init wrote the settings before factory-setup filled the profile in, so a
+    reviewer's test runs were refused), and, when the profile lives outside the project (a code repository nested in a
+    workspace repository), that workspace's FACTORY.md, AGENTS.md and Docs map places: a project rule never reaches
+    them, so closing docs, the report and the retro stayed in a scratch folder."""
+    dirs, rules = [], profile_commands()
+    f = lib.profile_file()
+    home = f.parent.resolve() if f else None
+    if home and home != Path(project).resolve():
+        dirs.append(str(home))
+        rules += [f"Edit(/{home}/FACTORY.md)", f"Edit(/{home}/AGENTS.md)"]
+        for loc in lib.profile_docs(f.read_text(errors="replace")):
+            folder = loc.endswith("/") or "." not in loc.rsplit("/", 1)[-1]
+            rules.append(f"Edit(/{home}/{loc.rstrip('/')}/**)" if folder else f"Edit(/{home}/{loc})")
+    return dirs, list(dict.fromkeys(rules))
 
 
 def load(path):

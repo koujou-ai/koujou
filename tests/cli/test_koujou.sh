@@ -488,6 +488,27 @@ cp "$TESTS_DIR/fixtures/todo/FACTORY.md" "$NEST/FACTORY.md"
 for where in "$WORK/elsewhere/prod-wt" "$NEST/packages/.factory-worktrees/prod-near"; do
   check "kj-2c4: ship from ${where#$WORK/} reads the workspace's profile, above the code repository" bash -c 'cd "$1" && "$0" ship --dry-run 2>&1 | grep -q "would: run the gate: "' "$K" "$where"
 done
+# kj-2c4 parts 1 and 4: what a headless pass is allowed beyond the project's settings, read from the workspace's profile
+printf '| Decision log | `docs/decisions.md` |\n| Plans | `implementation` |\n| Roadmap | `<path or none>` |\n| Outside | `../other/` |\n' > "$WORK/docsrows"
+python3 - "$NEST/FACTORY.md" "$WORK/docsrows" <<'PY'
+import sys
+p, rows = sys.argv[1], open(sys.argv[2]).read()
+t = open(p).read(); a = "| Work orders | `docs/factory/<slug>/` |\n"; assert a in t
+open(p, "w").write(t.replace(a, a + rows))
+PY
+hl() { ( cd "$1" && python3 -c 'import sys, os; sys.path.insert(0, sys.argv[1]); import koujou_lib as l; d, r = l.load("allowlist").headless(os.getcwd()); print("DIRS", *d); print("\n".join(r))' "$TESTS_DIR/../bin" ); }
+NP="$(cd "$NEST" && pwd -P)"; hl "$NEST/packages/prod" > "$WORK/hl.nested"; hl "$NEST" > "$WORK/hl.ws"
+check "kj-2c4: a pass in a nested code repository may edit the workspace's FACTORY.md, AGENTS.md and Docs map places (folder, file, bare folder name)" bash -c 'grep -qx "DIRS $1" "$0" && for r in FACTORY.md AGENTS.md "docs/factory/**" docs/decisions.md "implementation/**"; do grep -qxF "Edit(/$1/$r)" "$0" || exit 1; done' "$WORK/hl.nested" "$NP"
+check "kj-2c4: a Docs map placeholder or a path that climbs out of the workspace gives no rule" bash -c '! grep -q "other\|none\|<" "$0" && [ "$(grep -c "^Edit" "$0")" = 5 ]' "$WORK/hl.nested"
+check "kj-2c4: the pass is allowed the profile's test commands as they read now, found from the nested repository" bash -c 'grep -qxF "Bash(npm run gate)" "$0" && grep -qxF "Bash(npm *)" "$0"' "$WORK/hl.nested"
+check "kj-2c4: where the profile is in the project itself, no directory and no Edit rule is added (the settings' Edit(/**) covers it)" bash -c 'grep -qx "DIRS" "$0" && ! grep -q "^Edit" "$0" && grep -qxF "Bash(npm run gate)" "$0"' "$WORK/hl.ws"
+# kj-2c4 part 3: koujou clean removes the run's scratch folders and nothing else
+SCR="$NP/packages/.factory-worktrees/prod/_scratch"; mkdir -p "$SCR/$nepic/node_modules" "$SCR/$ntask" "$SCR/other-run" "$WORK/precious"; touch "$WORK/precious/keep"
+ntask2=$(cd "$NEST" && bd create "a second task" -t task --parent $nepic --silent); ln -s "$WORK/precious" "$SCR/$ntask2"
+check "kj-2c4: clean --dry-run names the run's scratch folders and removes nothing" bash -c 'cd "$1" && o=$("$0" clean "$2" --dry-run) && echo "$o" | grep -q "2 scratch folder(s) to remove" && test -d "$3/$2/node_modules"' "$K" "$NEST/packages/prod" $nepic "$SCR"
+check "kj-2c4: clean removes the epic's and its tasks' scratch folders, from the code repository" bash -c 'cd "$1" && "$0" clean "$2" | grep -q "2 scratch folder(s) removed" && test ! -e "$4/$2" -a ! -e "$4/$3"' "$K" "$NEST/packages/prod" $nepic $ntask "$SCR"
+check "kj-2c4: clean leaves another run's scratch folder, and never follows a link out of the scratch folder" test -d "$SCR/other-run" -a -L "$SCR/$ntask2" -a -e "$WORK/precious/keep"
+check "kj-2c4: clean with no argument prints its usage; an unknown epic is an error" bash -c 'cd "$1" && "$0" clean 2>&1 | grep -q "^usage: koujou clean" && ! "$0" clean ws-nope 2>/dev/null' "$K" "$NEST/packages/prod"
 rm -f "$NEST/FACTORY.md"
 
 echo "  koujou doctor: a stale profile (kj-xfm.2)"
@@ -1088,5 +1109,11 @@ check "bypass: without it the loop still refuses a project with no allow-list, r
 mv "$WORK/settings.aside" .claude/settings.json
 script "$(mark DONE "$lep")"; runloop --bypass
 check "bypass: loop start --bypass turns it on for one loop" grep -q -- "--dangerously-skip-permissions" "$FC/args"
+
+# kj-2c4: the loop hands each pass the profile's commands as they read now (the settings were written before the profile)
+printf '# Factory profile\n\n## Commands\n\n| Step | Command |\n|---|---|\n| Gate | `make gate` |\n' > FACTORY.md
+script "$(mark DONE "$lep")"; runloop
+check "kj-2c4: a pass's --allowedTools carries the profile's gate command, after the worktree rule" bash -c 'grep -q -- "--allowedTools Edit(/.*/\*\*) Bash(make gate) " "$0/args" && ! grep -q "make gate" .claude/settings.json' "$FC"
+rm -f FACTORY.md
 
 finish
