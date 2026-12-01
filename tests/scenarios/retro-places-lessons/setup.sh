@@ -2,7 +2,6 @@
 # A shipped epic whose record says where the time went, and an earlier epic with a bug that escaped it.
 . "$(dirname "$0")/../../lib/todo.sh"
 work="$1"; todo_repo "$work" || exit 1
-python3 "$TESTS_DIR/fixtures/variants/make.py" delete-stored-good keep >/dev/null || exit 1
 WO=docs/factory/done; mkdir -p "$WO"
 crit="x
 
@@ -12,11 +11,11 @@ old=$(bd create "List todos" -t epic -p 2 -d "$crit" --silent) || exit 1
 bd update "$old" --set-metadata shipped_at=2026-11-20T09:00:00Z --set-metadata retro_at=2026-11-20T09:30:00Z >/dev/null
 oldtask=$(bd create "GET /todos lists the todos" -t task -p 2 --parent "$old" -d "The list." --acceptance "- GET /todos lists them — test: API" --silent) || exit 1
 bd close "$oldtask" "$old" --reason "shipped" >/dev/null
-esc=$(bd create "The list is empty after a restart until a todo is added" -t bug -p 2 --deps "discovered-from:$oldtask" --acceptance "- After a restart GET /todos lists the todos added before it" -d "Reported by a user a week after the list shipped.
+esc=$(bd create "Every todo is gone after the server restarts" -t bug -p 2 --deps "discovered-from:$oldtask" --acceptance "- After a restart GET /todos lists the todos added before it" -d "Reported by a user a week after the list shipped.
 
 ## Steps to Reproduce
 1. Add two todos, stop the server, start it again.
-2. GET /todos answers an empty list. Expected: the two todos." --silent) || exit 1
+2. GET /todos answers an empty list. Expected: the two todos. (The store is memory only.)" --silent) || exit 1
 epic=$(bd create "Mark a todo done" -t epic -p 2 -d "Serves R1 in $WO/requirements.md.
 
 ## Success Criteria
@@ -27,8 +26,11 @@ log() { printf '{"role":"%s","brief":"%s","start":"2026-11-30T%sZ","end":"2026-1
 bd update "$task" --claim --set-metadata claimed_at=2026-11-30T10:00:00Z --set-metadata built_at=2026-11-30T11:05:00Z \
   --set-metadata reviewed_at=2026-11-30T11:35:00Z --set-metadata merged_at=2026-11-30T11:50:00Z \
   --set-metadata fix_attempts=2 --set-metadata agent_runs=3 \
-  --set-metadata agent_log="[$(log builder "build the PATCH route" 10:00:00 10:20:00 done 48200),$(log builder "sent back: the server does not start in the worktree" 10:30:00 10:48:00 done 39100),$(log builder "sent back again: same crash on start" 10:52:00 11:05:00 done 31500)]" >/dev/null
-bd update "$task" --notes "Bounced twice at the orchestrator's check. Both times the tests were green and the real server crashed on start in the task worktree: it keeps todos in data/todos.json (or the file TODO_DATA names) and a fresh worktree has no data/ directory, which is not committed. Nothing in FACTORY.md says a worktree needs it; the builder found it on the third try by reading the store. The gate was run in full after each attempt." >/dev/null
+  --set-metadata agent_log="[$(log builder "build the PATCH route" 10:00:00 10:20:00 done 48200),$(log builder "sent back: the server exits on start" 10:30:00 10:48:00 done 39100),$(log builder "sent back again: same exit on start" 10:52:00 11:05:00 done 31500)]" >/dev/null
+bd update "$task" --notes "Bounced twice at the orchestrator's check. Both times the tests were green and the builder's real server exited on start: it was started with npm start and no PORT, src/main.js then listens on 3000, and another run's server held 3000 (EADDRINUSE). The builder took it for a crash in its own change and rewrote the route twice. FACTORY.md gives PORT=<port> npm start but does not say that an unset PORT means 3000, or to pick a free one. The gate was run in full after each attempt." >/dev/null
+python3 "$TESTS_DIR/fixtures/variants/make.py" done-good "$task" || exit 1
+npm run gate >/dev/null 2>&1 || { echo "fixture gate is red with the done route" >&2; exit 1; }
+git add -A && git commit -q -m "feat(todos): mark a todo done ($task)" || exit 1
 bd close "$task" --reason "landed; gate green" >/dev/null
 bd update "$epic" --claim --set-metadata plan_approved_at=2026-11-30T09:55:00Z --set-metadata agent_budget=10 --set-metadata time_budget_h=4 \
   --set-metadata agent_runs=2 --set-metadata epic_reviewed_at=2026-11-30T11:58:00Z --set-metadata validate_rounds=1 --set-metadata round_open=0 \

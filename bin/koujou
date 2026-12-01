@@ -339,7 +339,8 @@ else: print(d.get("spec_id") or "")' "$2"
 owner_args() { # sets id and note from: <id> [--note <text>]
   id="" note=""
   while [[ $# -gt 0 ]]; do case "$1" in --note) [[ $# -ge 2 ]] || return 2; note="$2"; shift 2;; -*) return 2;; *) [[ -z "$id" ]] || return 2; id="$1"; shift;; esac; done
-  [[ -n "$id" ]] && bd show "$id" --json >/dev/null 2>&1 || { say "no such bead: ${id:-(none given)}"; return 1; }
+  [[ -n "$id" ]] || return 2   # none given: the caller prints its usage line (kj-7ez)
+  bd show "$id" --json >/dev/null 2>&1 || { say "no such bead: $id"; return 1; }
 }
 owner_resolve() { # resolve every open gate on <id>, or only those whose reason matches <regex>
   local g; for g in $(bead_field "$1" gates); do

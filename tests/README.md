@@ -91,6 +91,12 @@ Compare a demo run's `koujou times` with the last one recorded here; a change th
 | 2026-11-26, lean | 23 of 23 checks (two added: inside the budget, retro Speed table) | 2 | 4 (2 builders, epic review, validator) | 7 m 14 s | 0 | 0 |
 | 2026-11-27, with `accept --red` and `--role` | 23 of 23 checks; `--red` red on both tasks | 2 | 4 | 12 m 56 s | 0 | 1 |
 
+`loop-todo` (the same request through `koujou loop`, headless):
+
+| Date | Result | Tasks | Passes | Agent runs | Agent tokens | Passes' cost | First start to done |
+|---|---|---|---|---|---|---|---|
+| 2026-12-01, after the step files and parks in beads | 33 of 33 checks | 2 (and one decision) | 6 (plan, two waves, epic review, validate, ship with the retro) | 4 (2 builders, epic review, validator) | 393,164 | $17.95 | about 23 m (the driver stopped the loop once by mistake, 19 s not counted) |
+
 ### The same request by hand
 
 The demo's request given to one agent with no factory (no skills, tracker or subagents; the brief asks for tests that fail without the change, a green gate, the real server exercised, a local merge), judged by the demo's own product check. This is the number the demo rows are compared with; run it again when the fixture or the request changes.
