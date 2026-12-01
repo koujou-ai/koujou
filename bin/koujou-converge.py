@@ -16,7 +16,7 @@ import sys
 SKIP = {"factory:deferred", "factory:stuck", "factory:needs-user"}
 
 
-from koujou_lib import bd, load, num, profile_limit  # noqa: E402
+from koujou_lib import bd, covered, load, num, profile_limit  # noqa: E402
 
 
 def main(args):
@@ -44,7 +44,8 @@ def main(args):
     if holder is None:
         sys.exit("no epic or run record (a task labelled factory:run) to hold the round history")
 
-    bugs = {i: d for i, d in issues.items() if d.get("issue_type") == "bug" and not SKIP & set(d.get("labels") or [])}
+    bugs = {i: d for i, d in issues.items() if d.get("issue_type") == "bug" and not SKIP & set(d.get("labels") or [])
+            and not covered(d)}   # a backlog bug a task covers is that task's work, not an open fix-now bug
     # A bug that is built, reviewed and landed but left open until the user merges (factory:awaiting-merge) is done
     # as far as the loop is concerned: counting it made a finished run report "2 open fix-now bugs".
     live = {i: d for i, d in bugs.items()

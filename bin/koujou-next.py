@@ -23,7 +23,7 @@ import json
 import subprocess
 import sys
 
-from koujou_lib import CONTRACT, export, labels, load, meta, num, parks, profile_base  # noqa: E402
+from koujou_lib import CONTRACT, covered, export, labels, load, meta, num, parks, profile_base  # noqa: E402
 
 DONE_LABEL = CONTRACT["labels"]["awaiting_merge"]   # shared with the board
 HELD = set(CONTRACT["labels"]["held"])
@@ -100,7 +100,7 @@ def underlying(issues, sel):
         return res("blocked", "the epic itself is behind " + ", ".join(gates_on_epic), blocked_by=gates_on_epic)
 
     tasks = [d for d in members if d.get("issue_type") not in ("epic", "gate") and "factory:run" not in labels(d)
-             and not labels(d) & OUT]
+             and not labels(d) & OUT and not covered(d)]
     if not tasks:
         return res("blocked", "no tasks planned under it", blocked_by=[sel])
     remaining = [d for d in tasks if not finished(d)]

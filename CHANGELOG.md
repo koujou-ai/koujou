@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-12-01 — a covered issue is part of its task; small fixes run every test that pins them (kj-pcx, kj-cxo)
+
+- **bin/koujou-next.py, -ready.py, -accept.py, -converge.py (kj-pcx):** an issue with `covered_by=<task>` is no longer a task of its own. On a pass where five lane tasks covered 21 backlog issues, `next` and `ready` offered the covered issues as a wave after every task had landed, and `accept --label` exited non-zero on "21 without an acceptance command"; the orchestrator labelled each one by hand. Now `next` and `ready` skip them, `accept` counts them as "covered by a task", and `converge` does not count a covered bug as an open fix-now bug. Five CLI checks. `koujou budget` still counts them as planned tasks (its formula is shared with the board).
+- **factory-run/steps/build.md (kj-cxo):** a small fix by the orchestrator runs the whole unit suite, not only the task's test (a one-line config change turned red a test pinning the exact list, found only by the full gate, a 10-minute round); and the epic review's follow-ups are made before validation starts, so the late diff gets one review, not two. Paid for by cutting the shukka one-line-fix sentence.
+- **Expected effect:** a pass with covered issues needs no hand labelling to move from wave to epic review; no ninth agent for a second late-diff review.
+
 ## 2026-11-30 — the small open items: usage lines, the CLI suite's own state and PATH, README step 3, a truthful retro fixture (kj-7ez, kj-0g3, kj-372, kj-49c)
 
 - **bin/koujou (kj-7ez):** `approve`, `supply` and `release` with no argument print their usage line instead of "no such bead: (none given)". Three CLI checks.

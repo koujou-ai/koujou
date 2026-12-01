@@ -10,7 +10,7 @@ DONE = "factory:awaiting-merge"
 HELD = {"factory:stuck", "factory:needs-user", "factory:deferred", "factory:run"}
 
 
-from koujou_lib import bd, load, ts  # noqa: E402
+from koujou_lib import bd, covered, load, ts  # noqa: E402
 
 
 def main(args):
@@ -18,7 +18,7 @@ def main(args):
         sys.exit("usage: koujou ready <epic-id> | --label <label>")
     sel = ["--label", args[1]] if args[0] == "--label" else ["--parent", args[0]]
     ids = [i["id"] for i in bd("list", *sel, "--all", "--limit", "0")]
-    issues = {d["id"]: d for d in (bd("show", *ids) if ids else [])}
+    issues = {d["id"]: d for d in (bd("show", *ids) if ids else []) if not covered(d)}  # a covered issue is its task's
 
     def finished(d):
         return d.get("status") == "closed" or DONE in (d.get("labels") or [])
