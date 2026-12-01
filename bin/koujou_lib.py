@@ -78,6 +78,13 @@ def meta(d):
     return m if isinstance(m, dict) else {}
 
 
+def covered(d):
+    """The task that covers this issue (metadata `covered_by`), or "". factory-plan groups small issues into one task; a
+    covered issue is then part of that task, not work of its own: it is not built, has no acceptance command and lands
+    when its task lands (kj-pcx)."""
+    return str(meta(d).get("covered_by") or "")
+
+
 def num(v, default=0):
     try:
         return int(float(v))

@@ -685,6 +685,17 @@ check "kj-po8.1: a pass is awaiting-approval until its run record is approved" t
 bd update $pr --set-metadata plan_approved_at=$(now) >/dev/null
 check "kj-po8.1: an approved pass makes a wave of its ready task, never its run record" bash -c '[ "$(echo "$1" | cut -d"|" -f1)" = "wave $2 " ]' _ "$(nx --label factory:pass-7)" $p1
 check "kj-po8.1: --queue lists the approved pass by its label" bash -c '"$0" next --queue --json | grep -q "\"epic\": \"factory:pass-7\""' "$K"
+# kj-pcx: an issue a task covers (metadata covered_by) is part of that task, not a task of its own
+c8r=$(bd create "Factory pass 8 (run record)" -t task -l factory:pass-8,factory:run --silent); bd update $c8r --set-metadata plan_approved_at=$(now) >/dev/null
+c8t=$(bd create "lane task" -t task -l factory:pass-8 --silent); bd update $c8t --set-metadata accept="echo 'ok 1 - $c8t: works'" >/dev/null
+c8a=$(bd create "covered bug a" -t bug -l factory:pass-8 --silent); c8b=$(bd create "covered bug b" -t bug -l factory:pass-8 --silent)
+bd update $c8a --set-metadata covered_by=$c8t >/dev/null; bd update $c8b --set-metadata covered_by=$c8t >/dev/null
+check "kj-pcx: next makes a wave of the covering task only, never of the issues it covers" bash -c '[ "$(echo "$1" | cut -d"|" -f1)" = "wave $2 " ]' _ "$(nx --label factory:pass-8)" $c8t
+check "kj-pcx: ready lists the covering task and not the covered issues" bash -c 'o=$("$0" ready --label factory:pass-8 2>/dev/null); echo "$o" | grep -q "^$1 " && ! echo "$o" | grep -q "covered bug"' "$K" $c8t
+check "kj-pcx: accept --label passes when only covered issues lack a command, and counts them" bash -c 'o=$("$0" accept --label factory:pass-8) && echo "$o" | grep -q "1 passed, 0 failed, 0 without an acceptance command, 2 covered by a task"' "$K"
+check "kj-pcx: converge does not count covered bugs as open fix-now bugs" bash -c '"$0" converge --label factory:pass-8 | grep -q "^continue: 0 open fix-now"' "$K"
+bd update $c8t -s in_progress --add-label factory:awaiting-merge >/dev/null
+check "kj-pcx: once the covering task has landed the pass moves on (epic-review), with covered issues still open" test "$(step --label factory:pass-8)" = epic-review
 check "kj-po8.1: --json is one object with exactly epic, step, detail, ready and blocked_by" bash -c '"$0" next "$1" --json | python3 -c "
 import json,sys
 r=json.load(sys.stdin)

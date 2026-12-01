@@ -71,7 +71,7 @@ When the tracker is shared with people and the work only becomes real for them o
 
 ### Small fixes go small
 
-A fix of a few lines with an obvious cause (a config value, a missing permission whose name the error gives, a typo in a test script) does not need an agent at all: make it yourself, read the diff, run the gate and the task's test, and say so in the close reason. Anything larger goes to a builder, checked as in *d*. On shukka v1 several one-line fixes each took a full builder-and-reviewer round while a release waited.
+A fix of a few lines with an obvious cause (a config value, a missing permission whose name the error gives, a typo in a test script) does not need an agent at all: make it yourself, read the diff, run the gate and the whole unit suite (a test elsewhere may pin what you touched), and say so in the close reason. Anything larger goes to a builder, checked as in *d*. Make the epic review's follow-ups before validation starts, so `factory-ship` reviews one late diff, not two.
 
 ### A worker that has gone quiet
 

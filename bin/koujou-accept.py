@@ -15,7 +15,7 @@ import time
 EMPTY = re.compile(r"^# tests 0\s*$|no tests ran|No tests found|no test files|no tests to run|^Tests:\s+0 total", re.M | re.I)
 
 
-from koujou_lib import bd  # noqa: E402
+from koujou_lib import bd, covered  # noqa: E402
 
 
 TESTISH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|[._-](test|spec)\.[a-z0-9]+$|_test\.[a-z]+$|(^|/)test_[^/]+$", re.I)
@@ -84,7 +84,7 @@ def main(args):
         ids = [i["id"] for i in bd("list", args[0], args[1], "--all", "--limit", "0")]
     else:
         ids = args
-    failed, missing, ran = [], [], 0
+    failed, missing, ran, part = [], [], 0, 0
     for i in ids:
         shown = bd("show", i)
         if not shown:
@@ -94,6 +94,9 @@ def main(args):
         if d.get("issue_type") in ("epic", "decision") or "factory:run" in labels or "factory:decision" in labels:
             continue  # not work with tests: the epic, a run record, a recorded decision
         cmd = (d.get("metadata") or {}).get("accept")
+        if not cmd and covered(d):
+            part += 1  # its tests run under the task that covers it
+            continue
         if not cmd:
             missing.append(i)
             print(f"  none  {i}  no acceptance command recorded — {d.get('title', '')[:60]}")
@@ -118,7 +121,8 @@ def main(args):
             failed.append(i)
             print(f"  FAIL  {i}  {secs:.1f}s  {cmd}")
             print("\n".join("        " + line for line in out.strip().splitlines()[-15:]))
-    print(f"\n  {ran - len(failed)} passed, {len(failed)} failed, {len(missing)} without an acceptance command")
+    print(f"\n  {ran - len(failed)} passed, {len(failed)} failed, {len(missing)} without an acceptance command"
+          + (f", {part} covered by a task" if part else ""))
     sys.exit(1 if failed or missing else 0)
 
 
