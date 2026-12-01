@@ -13,15 +13,13 @@ what it is for (`agent_brief`, a JSON object keyed by "role@start", kept apart s
 When the agent ends (koujou reported, or its stage stamped: built_at, reviewed_at, validated_at) an entry goes on the
 issue's `agent_log`: a JSON list of {role, brief, start, end, outcome[, resumed][, tokens]}; `tokens` is what the
 agent's result said it used (koujou reported --tokens), which `koujou times` adds up."""
-import importlib.util
 import json
-import pathlib
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
-# bin/contract.json is what koujou and the board (koujou-ui) must agree on; each repository's tests hold the copies equal.
-CONTRACT = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())
+from koujou_lib import CONTRACT, load  # noqa: E402  (bin/contract.json: what koujou and the board must agree on)
+
 # Time boxes in minutes, by role: what `koujou status` and `koujou ready` hold each live agent to.
 BOX = CONTRACT["boxes"]
 # A role is over once its stage is stamped later than the spawn, so a forgotten `koujou reported` is not a false alarm.
@@ -239,9 +237,7 @@ def main(args):
         r = run_of(shown[0])
         if r and r not in runs:
             runs.append(r)
-    spec = importlib.util.spec_from_file_location("budget", pathlib.Path(__file__).with_name("koujou-budget.py"))
-    budget = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(budget)
+    budget = load("budget")
     over_any = False
     for r in runs:
         over, line = budget.check(r)

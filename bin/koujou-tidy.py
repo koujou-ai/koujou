@@ -15,7 +15,6 @@ The code repository is the current one unless --repo names another (beads in a w
 base is --base, else FACTORY.md's `- Base branch:`, else main. One read of the tracker and one of git, plus one gh call
 per awaiting-merge set. Read-only: it prints commands and runs none of them."""
 import json
-import pathlib
 import re
 import shlex
 import shutil
@@ -65,26 +64,7 @@ def live_agent(meta):
     return False
 
 
-def profile_base(*tops):
-    for top in tops:
-        if not top:
-            continue
-        p = pathlib.Path(top) / "FACTORY.md"
-        if p.is_file():
-            m = re.search(r"^- Base branch: `([^`]+)`", p.read_text(errors="replace"), re.M)
-            if m:
-                return m.group(1)
-    return None
-
-
-def git_top(path):
-    out = run(["git", "-C", path, "rev-parse", "--show-toplevel"])
-    return out.stdout.strip() if out and out.returncode == 0 else None
-
-
-def main_worktree(top):
-    out = run(["git", "-C", top, "worktree", "list", "--porcelain"]) if top else None
-    return out.stdout.splitlines()[0].removeprefix("worktree ") if out and out.returncode == 0 and out.stdout else None
+from koujou_lib import main_worktree, profile_base, top as git_top  # noqa: E402
 
 
 def commits(repo, base):
@@ -138,7 +118,7 @@ def main(args):
     if not repo:
         notes.append("not in a git repository (give --repo): commits not checked")
     elif live:
-        base = base or profile_base(repo, cwd_top, main_worktree(repo), main_worktree(cwd_top)) or "main"
+        base = base or profile_base(repo, cwd_top, main_worktree(repo) if repo else None, main_worktree(cwd_top) if cwd_top else None, default=None) or "main"
         ref, log = commits(repo, base)
         if ref is None:
             notes.append(f"{log}: commits not checked (give --base)")

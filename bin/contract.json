@@ -21,7 +21,8 @@
    "factory:needs-user"
   ],
   "awaiting_merge": "factory:awaiting-merge",
-  "run": "factory:run"
+  "run": "factory:run",
+  "parked": "factory:parked"
  },
  "budget": {
   "agents_per_task": 3,
@@ -285,5 +286,14 @@
     "over": true
    }
   }
- ]
+ ],
+ "park": {
+  "metadata": "parked",
+  "fields": [
+   "marker",
+   "arg",
+   "at",
+   "why"
+  ]
+ }
 }

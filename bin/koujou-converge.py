@@ -10,35 +10,13 @@ count of rounds: a loop that is closing bugs may run as long as it needs; one th
 
 --record appends this round's count of open fix-now bugs to the run's history (`round_open`) and adds one to
 `validate_rounds`; without it nothing is written."""
-import json
-import pathlib
-import re
 import subprocess
 import sys
 
 SKIP = {"factory:deferred", "factory:stuck", "factory:needs-user"}
 
 
-def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd failed")
-    return json.loads(out.stdout or "[]")
-
-
-def num(v, default=0):
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return default
-
-
-def limit(name, default):
-    try:
-        m = re.search(rf"`?{name}`?\s*:\s*(\d+)", pathlib.Path("FACTORY.md").read_text())
-        return int(m.group(1)) if m else default
-    except OSError:
-        return default
+from koujou_lib import bd, load, num, profile_limit  # noqa: E402
 
 
 def main(args):
@@ -78,7 +56,8 @@ def main(args):
                  if b.get("dependency_type") == "blocks" and b["id"] in live and b["id"] not in seen]
         return 1 + max((depth(b, (*seen, i)) for b in below), default=0)
 
-    max_depth = limit("max_fix_depth", 3)
+    max_depth = profile_limit("max_fix_depth")
+    max_depth = 3 if max_depth is None else int(max_depth)
     stuck = {}
     for i, d in live.items():
         if num((d.get("metadata") or {}).get("reopened")) >= 2:
@@ -100,9 +79,8 @@ def main(args):
             sys.exit(done.stderr.strip() or "bd update failed")
     shown = ", ".join(map(str, history)) or "none recorded"
 
-    runs = sum(num((d.get("metadata") or {}).get("agent_runs")) for d in issues.values()) + num(meta.get("agent_runs"))
-    planned = sum(1 for d in issues.values() if d.get("issue_type") != "bug")
-    budget = num(meta.get("agent_budget")) or limit("max_agent_runs", max(10, 3 * planned))  # the user's raise wins
+    f = load("budget").figures(holder, list(issues.values()))  # the run's budget as koujou budget and the board count it
+    runs, budget = f["runs"], f["agents"]
 
     stop = None
     if not going and live:

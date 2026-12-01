@@ -3,8 +3,6 @@
 The tasks of a run that can start now. Like `bd ready`, except that a task which is built, reviewed and landed but
 left open until the user merges (label factory:awaiting-merge) counts as finished: `bd ready` still sees it as in
 progress, so in a project that closes issues on merge it shows nothing after the first wave."""
-import json
-import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -12,11 +10,7 @@ DONE = "factory:awaiting-merge"
 HELD = {"factory:stuck", "factory:needs-user", "factory:deferred", "factory:run"}
 
 
-def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd failed")
-    return json.loads(out.stdout or "[]")
+from koujou_lib import bd, load, ts  # noqa: E402
 
 
 def main(args):
@@ -49,12 +43,6 @@ def main(args):
 
     # A worker gone quiet: in flight for more than three times the slowest build this run has seen (and at least
     # ten minutes). The orchestrator is told to look; nothing is stopped here.
-    def ts(v):
-        try:
-            return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-        except (TypeError, ValueError):
-            return None
-
     def meta(d, k):
         return ts((d.get("metadata") or {}).get(k))
 
@@ -75,10 +63,7 @@ def main(args):
                  if quiet else ""), file=sys.stderr)
 
     # Every agent spawned with --role, whatever its kind (reviewer, epic review, validator), against its time box.
-    import importlib.util, pathlib
-    spec = importlib.util.spec_from_file_location("spawned", pathlib.Path(__file__).with_name("koujou-spawned.py"))
-    sp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sp)
+    sp = load("spawned")
     holder = bd("show", args[0]) if args[0] != "--label" else []
     for d in list(issues.values()) + holder:
         for role, t in sp.live_agents(d.get("metadata") or {}):

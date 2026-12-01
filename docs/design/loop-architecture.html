@@ -111,7 +111,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <rect class="proc" x="230" y="60" width="270" height="130"/>
     <text x="246" y="86" class="t">koujou loop (driver)</text>
     <text x="246" y="106" class="c">bin/koujou-loop.py</text>
-    <text x="246" y="130" class="s">lock · pick · daily cap · caffeinate</text>
+    <text x="246" y="130" class="s">lock · pick · daily caps (passes, agents, $) · caffeinate</text>
     <text x="246" y="149" class="s">run a pass · tidy · classify</text>
     <text x="246" y="168" class="s">act on the marker; wait on CI or a park</text>
 
@@ -141,11 +141,11 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="866" y="66" class="t">Loop state</text>
     <text x="866" y="86" class="c">~/.koujou/loop/&lt;hash&gt;/</text>
     <text x="866" y="106" class="s">lock · state.json · log, cost per pass</text>
-    <text x="866" y="124" class="s">parked.json · passes/ · STOP</text>
+    <text x="866" y="124" class="s">passes/ · STOP (this machine only)</text>
 
     <rect class="store" x="850" y="160" width="300" height="104"/>
     <text x="866" y="186" class="t">Beads, the tracker</text>
-    <text x="866" y="206" class="s">epics, tasks, bugs, gates, needs-user</text>
+    <text x="866" y="206" class="s">epics, tasks, bugs, gates, needs-user, parks</text>
     <text x="866" y="226" class="s">stamps: plan_approved_at, built_at,</text>
     <text x="866" y="244" class="s">validated_at, pr_merged_at, retro_at</text>
 
@@ -183,7 +183,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <h2>One cycle of the driver</h2>
     <div class="ring">
       <div class="r"><b>1</b><div><h3>STOP file? orphans?</h3><p>Stop on request. Agents left live by a dead pass are marked lost.</p></div></div>
-      <div class="r"><b>2</b><div><h3>Pick: <code>koujou next</code></h3><p>The epic's step from beads and git. Parked and still unanswered: wait, polling every 60 s, no pass, up to 24 h.</p></div></div>
+      <div class="r"><b>2</b><div><h3>Pick: <code>koujou next</code></h3><p>The epic's step from beads and git. One <code>bd export</code> a cycle gives the parks (label <code>factory:parked</code> on the epic), the day's agent count and what a park waits on. Parked and still unanswered: wait, polling every 60 s, no pass, up to 24 h.</p></div></div>
       <div class="r"><b>3</b><div><h3>Daily cap, keep awake</h3><p>Over the day's cap: pause to midnight. Otherwise <code>caffeinate</code> for the pass.</p></div></div>
       <div class="r"><b>4</b><div><h3>Run one pass</h3><p><code>claude -p</code> with the allow-list, the worktree root, and a JSON schema for the marker. Killed at 2 h.</p></div></div>
       <div class="r"><b>5</b><div><h3>Tidy and classify</h3><p>Live stamps cleared. Rate limit or laptop sleep: retry, not counted. Two failures in a row: park.</p></div></div>
