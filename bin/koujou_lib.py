@@ -124,18 +124,33 @@ def main_worktree(path=None):
     return first[len("worktree "):] if first.startswith("worktree ") else None
 
 
+def profile_file(*tops):
+    """The path of FACTORY.md, wherever the command runs: this checkout's, else the main checkout's, else the nearest
+    one above the main checkout (a code repository nested in the workspace repository that holds the profile, as
+    `koujou ship` finds it), or the first of the directories given. None when there is none."""
+    here = (top(), main_worktree())
+    for t in tops or here:
+        if t and (pathlib.Path(t) / "FACTORY.md").is_file():
+            return pathlib.Path(t) / "FACTORY.md"
+    if tops:
+        return None
+    start = here[1] or here[0]
+    if not start:
+        return pathlib.Path("FACTORY.md") if pathlib.Path("FACTORY.md").is_file() else None
+    for d in pathlib.Path(start).resolve().parents:
+        if (d / "FACTORY.md").is_file():
+            return d / "FACTORY.md"
+    return None
+
+
 def profile_text(*tops):
-    """FACTORY.md, wherever the command runs: this checkout's, else the main checkout's (as `koujou ship` reads it), or
-    the first of the directories given. "" when there is none. A helper that read ./FACTORY.md found no profile from a
-    subdirectory and silently fell back to its defaults."""
-    for t in tops or (top(), main_worktree()):
-        if not t:
-            continue
-        try:
-            return (pathlib.Path(t) / "FACTORY.md").read_text(errors="replace")
-        except OSError:
-            continue
-    return ""
+    """FACTORY.md's text, found as profile_file finds it; "" when there is none. A helper that read ./FACTORY.md found
+    no profile from a subdirectory and silently fell back to its defaults."""
+    f = profile_file(*tops)
+    try:
+        return f.read_text(errors="replace") if f else ""
+    except OSError:
+        return ""
 
 
 def profile_limit(name, text=None):
@@ -153,6 +168,27 @@ def profile_base(*tops, default="main"):
 def profile_worktree_root(default="../.factory-worktrees/<repo-name>"):
     m = re.search(r"Worktree root:\s*`([^`]+)`", profile_text())
     return m.group(1) if m else default
+
+
+def worktree_root_path():
+    """The profile's worktree root as an absolute path, from the repository's main checkout (not made if missing)."""
+    main = pathlib.Path(main_worktree() or top() or os.getcwd()).resolve()
+    return (main / os.path.expanduser(profile_worktree_root().replace("<repo-name>", main.name))).resolve()
+
+
+def profile_docs(text=None):
+    """The places the profile's `## Docs map` names, relative to the profile: a directory as `docs/factory/` (what
+    precedes a `<placeholder>`), a file as itself. Skips `none`, absolute paths and anything that climbs out (`..`)."""
+    text = profile_text() if text is None else text
+    m = re.search(r"^## Docs map\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    out = []
+    for loc in re.findall(r"^\|[^|]*\|[^`|]*`([^`]+)`", m.group(1) if m else "", re.M):
+        loc = loc.split("<", 1)[0].strip()
+        if "<" in loc or not loc or loc.startswith(("/", "~")) or ".." in loc.split("/") or loc.lower() == "none":
+            continue
+        if loc not in out:
+            out.append(loc)
+    return out
 
 
 # --- parks: an epic the loop stopped working on until the owner answers ------------------------------------------------

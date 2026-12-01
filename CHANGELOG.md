@@ -2,6 +2,15 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-12-01 — a headless pass can close a run in a two-repository project (kj-2c4, parts 1, 3 and 4; the owner said yes to each)
+
+- **bin/koujou-loop.py, koujou-allowlist.py (part 4):** each pass gets the profile's gate and test commands on its command line (`--allowedTools`), read as the profile stands now. `koujou init` writes the settings file before `factory-setup` fills the profile in, so those commands never reached the allow-list and an epic reviewer's test runs were refused: it read the diff and ran nothing.
+- **the same (part 1):** when the profile lives above the project (a code repository nested in a workspace repository), the pass may also edit that workspace's `FACTORY.md`, `AGENTS.md` and the places its Docs map names (`--add-dir` and absolute `Edit` rules; a placeholder or a path with `..` gives none). A project rule never reaches them, so closing docs, the report and the retro stayed in a scratch folder behind a needs-user bead.
+- **bin/koujou_lib.py:** the python helpers find the profile as `koujou ship` does (this checkout, the main checkout, then the nearest one above it), so limits, base branch and worktree root are read from a workspace's profile too.
+- **bin/koujou clean (part 3):** `koujou clean <epic> | --label <label> [--dry-run]` removes `<worktree root>/_scratch/<id>` for the run and its issues, nothing else, and never through a link; a pass has no `rm`. `steps/ship.md` names it in the cleanup.
+- Nine CLI checks. None of this changes a pass run with `--bypass`.
+- **Expected effect:** a headless run in a two-repository project ends with its docs in place, no needs-user bead for them, no scratch folders left, and a reviewer that ran the tests.
+
 ## 2026-12-01 — a covered issue is part of its task; small fixes run every test that pins them (kj-pcx, kj-cxo)
 
 - **bin/koujou-next.py, -ready.py, -accept.py, -converge.py (kj-pcx):** an issue with `covered_by=<task>` is no longer a task of its own. On a pass where five lane tasks covered 21 backlog issues, `next` and `ready` offered the covered issues as a wave after every task had landed, and `accept --label` exited non-zero on "21 without an acceptance command"; the orchestrator labelled each one by hand. Now `next` and `ready` skip them, `accept` counts them as "covered by a task", and `converge` does not count a covered bug as an open fix-now bug. Five CLI checks. `koujou budget` still counts them as planned tasks (its formula is shared with the board).
