@@ -413,7 +413,8 @@ mkdir -p "$WORK/ghepic"; cat > "$WORK/ghepic/gh" <<GH
 L="$WORK/ghe.log"; echo "\$*" >> "\$L"
 case "\$1 \$2" in
   "pr create") echo "https://example.test/pr/11";;
-  "pr checks") echo "ci	pass"; [[ "\$*" == *--watch* && -n "\$GH_CHECKS_FAIL" ]] && exit 1; exit 0;;
+  "pr checks") [[ -n "\$GH_CHECKS_NONE" ]] && exit 1; [[ -n "\$GH_CHECKS_AFTER" && \$(grep -c "^pr checks" "\$L") -lt \$GH_CHECKS_AFTER ]] && exit 1
+    echo "ci	pass"; [[ "\$*" == *--watch* && -n "\$GH_CHECKS_FAIL" ]] && exit 1; exit 0;;
   "pr view") echo "feedc0de";;
   "run list") n=\$(grep -c "^run list" "\$L"); [[ \$n -ge 2 ]] && echo 42; exit 0;;
   "run watch") exit 0;;
@@ -435,6 +436,13 @@ check "kj-xfm.19: ship from the main checkout with --branch leaves it on its own
 t0=$SECONDS
 KOUJOU_SHIP_POLL=0 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" --verify false --verify-for 0.05 > "$WORK/ship-never.out" 2>&1; rc=$?
 check "kj-xfm.19: a --verify that never passes fails the ship within its limit, saying so" bash -c 'test "$1" != 0 && test "$2" -le 15 && grep -q "never passed within 0.05 min" "$0/ship-never.out" && grep -q "attempt 2 failed: false" "$0/ship-never.out"' "$WORK" "$rc" "$((SECONDS - t0))"
+(cd "$WORK/epic-wt" && echo "on: pull_request" > .github/workflows/ci.yml && git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "CI on pull requests")
+: > "$WORK/ghe.log"
+GH_CHECKS_NONE=1 KOUJOU_SHIP_POLL=1 KOUJOU_SHIP_CHECKS_WAIT=2 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-nocheck.out" 2>&1; rc=$?
+check "kj-750: a branch whose workflows run on pull requests is not merged while no check has appeared" bash -c 'test "$1" != 0 && grep -q "no check appeared in 2s.*not merged" "$0/ship-nocheck.out" && ! grep -q "^pr merge" "$0/ghe.log"' "$WORK" "$rc"
+: > "$WORK/ghe.log"
+GH_CHECKS_AFTER=3 KOUJOU_SHIP_POLL=1 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-late.out" 2>&1; rc=$?
+check "kj-750: a check that registers late is waited for, watched, and only then is the pull request merged" bash -c 'test "$1" = 0 && grep -q "checks passed" "$0/ship-late.out" && test "$(grep -n "^pr checks.*--watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^pr merge" "$0/ghe.log" | cut -d: -f1)"' "$WORK" "$rc"
 
 echo "  the tracker found from a nested code repository and its worktrees (kj-xfm.4)"
 # The second real project's shape: beads in a workspace repository, the product a git repository of its own inside it,
