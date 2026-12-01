@@ -209,7 +209,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
         <tr><td class="m">epic-review</td><td>One reviewer on the assembled branch; fixes routed to the lane's builder.</td><td class="m">CONTINUE</td></tr>
         <tr><td class="m">validate</td><td>Full gate once; the validator uses the real product.</td><td class="m">CONTINUE</td></tr>
         <tr><td class="m">fix</td><td>Fix-now bugs, while <code>koujou converge</code> says it converges.</td><td class="m">CONTINUE / STOP</td></tr>
-        <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch. One-way: held. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
+        <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch; still ship while merged with no <code>shipped_at</code>. One-way: held. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
         <tr><td class="m">retro</td><td>Studies the run; improves the profile and the factory in its own PR.</td><td class="m">DONE</td></tr>
         <tr><td class="m">blocked</td><td>Every task waits on an external input. <span class="tag o">supply</span></td><td class="m">BLOCKED</td></tr>
       </tbody>

@@ -9,6 +9,7 @@ The factory changes itself after every run, and [`CHANGELOG.md`](CHANGELOG.md) r
 - **Most of a slow run is tests and waiting, not agents.** A README edit through the loop took 79 minutes: 59 were full test suites or `tail -f` on them, 5 were agents. The gate is now scoped to the diff (a `Fast gate` for Markdown), runs in full once per epic, and acceptance checks run only their own test section (4m20s → 22s). *Enforced:* `koujou ship`, `factory-run`, `KOUJOU_CHECK` section filter.
 - **Trivial work skips the pipeline.** Few-line and docs-only changes, deploys and recoveries go Direct: no plan, no agents, change, gate, ship. Routing each one-line production fix through a builder cost an agent and a rebuilt context per cycle. *Enforced:* the Direct lane, `lane=direct` in `koujou next`.
 - **Every retro says whether the factory beat working by hand.** Without the comparison the trend was invisible. *Enforced:* the Speed table in `retro.md`.
+- **Measure the hand side too, and count tokens and what escaped.** Hand times were the factory's own guesses; one agent given the demo's request finished in 1 m 03 s where the lean demo takes 7 to 13 minutes and four agents. Speed without the bugs found after shipping says nothing about quality. *Enforced:* the by-hand row in `tests/README.md`, `koujou reported --tokens`, `escaped since shipping` in `koujou times`.
 
 ## The owner is touched as little as possible, and only for what only they can give
 

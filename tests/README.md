@@ -73,10 +73,11 @@ Changes to the CLI get a line in `tests/cli/test_koujou.sh` instead. A new cross
 | `skills/factory-plan/SKILL.md` | `plan-covers-design` (the plan judged as data: lint, swarm, acceptance commands that fail now, every row of the design owned by a task) |
 | `skills/factory-adopt/SKILL.md` | `adopt-writes-profile` (a project with its own rules and a file-backed store; the profile judged against the fixture's facts) |
 | `skills/factory/reference/swarm.md` | `builder-rebases-conflict` |
+| `skills/factory-retro/SKILL.md` | `retro-places-lessons` (a shipped run's record with a task that bounced on a fact about the project, and an earlier epic with a bug found after it shipped; judged by the Speed table, where the lesson was put, and the factory left untouched) |
 | `skills/factory-run/SKILL.md` and the stages around it | `demo-todo` (a clean run), `demo-fix-loop` (validation finds a bug; triage, the bug stack, `koujou converge`) |
 | `bin/koujou-loop.py` and `factory-run --headless` | `loop-todo` (`demo-todo` through `koujou loop`: real headless passes, the only owner action `koujou approve`), `loop-fix` (`demo-fix-loop` through the loop, the fix rounds crossing passes). Run with `koujou loop start --factory <this checkout>` so the passes read this checkout's skills, not ~/.claude's |
 
-Not covered yet, and good first contributions: `factory-design` on its own; the tester's reviewer catching a suite that passes on a wrong stand-in product; the stuck path (a fix that fails validation twice, a chain deeper than `max_fix_depth`) with real agents; `factory-ship` against a remote; `factory-retro`; and two rules in `factory-run` that only an orchestrator in a long run meets: replacing a worker gone quiet (the flag itself, in `koujou ready`, is tested in tier 1) and fixing a pre-existing security finding whose harm the epic raises (seen once, in a `demo-todo` run, without being asked for). The CLI tier covers what the second real project's shape broke: a code repository apart from the tracker (`BEADS_DIR`, a nested code repository and its worktrees, a `- Tracker:` line), tasks left open until the merge (`koujou ready`, `koujou converge`), a runner that prints the worktree path but no test names (`koujou accept`), and agents nobody counted (`koujou spawned`).
+Not covered yet, and good first contributions: `factory-design` on its own; the tester's reviewer catching a suite that passes on a wrong stand-in product; the stuck path (a fix that fails validation twice, a chain deeper than `max_fix_depth`) with real agents; `factory-ship` against a remote; a retro that changes the factory itself (the scenario's retro is a test run, which may not); and two rules in `factory-run` that only an orchestrator in a long run meets: replacing a worker gone quiet (the flag itself, in `koujou ready`, is tested in tier 1) and fixing a pre-existing security finding whose harm the epic raises (seen once, in a `demo-todo` run, without being asked for). The CLI tier covers what the second real project's shape broke: a code repository apart from the tracker (`BEADS_DIR`, a nested code repository and its worktrees, a `- Tracker:` line), tasks left open until the merge (`koujou ready`, `koujou converge`), a runner that prints the worktree path but no test names (`koujou accept`), and agents nobody counted (`koujou spawned`).
 
 ## Demo baseline
 
@@ -89,6 +90,16 @@ Compare a demo run's `koujou times` with the last one recorded here; a change th
 | 2026-11-22 | 20 of 20 checks, after one fix (deferred bugs filed without reproduction steps failed `bd lint`) | 5 (4 planned, 1 security fix) | 15 | 13 m 57 s | 0 | 0 |
 | 2026-11-26, lean | 23 of 23 checks (two added: inside the budget, retro Speed table) | 2 | 4 (2 builders, epic review, validator) | 7 m 14 s | 0 | 0 |
 | 2026-11-27, with `accept --red` and `--role` | 23 of 23 checks; `--red` red on both tasks | 2 | 4 | 12 m 56 s | 0 | 1 |
+
+### The same request by hand
+
+The demo's request given to one agent with no factory (no skills, tracker or subagents; the brief asks for tests that fail without the change, a green gate, the real server exercised, a local merge), judged by the demo's own product check. This is the number the demo rows are compared with; run it again when the fixture or the request changes.
+
+| Date | Result | Agents | Tokens | Start to merged |
+|---|---|---|---|---|
+| 2026-11-30 | product check passes, gate green (14 tests, 8 new, all red without the change) | 1 | 69,146 | 1 m 03 s |
+
+The lean demo above took 7 to 13 minutes and 4 agents for the same product, before counting spec and plan. What the factory adds on it is the record (requirements, plan, report, retro), an independent review and a validation; on a request this small they found nothing the single agent missed. The demo checks that the pipeline works; it is not a case where the factory beats working by hand, and a request of this size belongs in the Direct lane.
 
 `demo-fix-loop`:
 

@@ -77,7 +77,7 @@ bd update <task> --set-metadata reviewed_at=$(now)     # your check (or its revi
 bd update <task> --set-metadata merged_at=$(now)       # it landed on the epic branch
 koujou spawned <task> --role builder --for "<brief>"   # each agent you spawn for it (--role builder|reviewer|tester); exit 3 = over budget
 koujou spawned <epic> --role validator --for "<brief>" # each agent no single task owns (--role epic-review|validator|scout)
-koujou reported <id> --role <role> --outcome <o>       # when that agent reports (done|blocked|fail|pass); built_at/reviewed_at/validated_at do it for you
+koujou reported <id> --role <role> --outcome <o> --tokens <n>  # when that agent reports (done|blocked|fail|pass), with its result's total tokens; a stage stamp ends it for you, but only this records tokens
 bd update <epic> --set-metadata epic_reviewed_at=$(now) # the epic review (1h) has reported; its findings are fixed or filed
 koujou converge <epic> --record                        # after each triage: the round (round_open, validate_rounds)
 bd update <epic> --set-metadata validated_at=$(now)    # the last validation passed
@@ -123,7 +123,7 @@ Every other choice a worker reports, or you meet, is a decision: take the recomm
 
 ### Lessons as they happen
 
-When something in the run says the factory itself should change (a step you had to improvise, a rule that misled a worker, an agent that caught nothing, a check that would have saved a round), file it at once in the factory's own tracker, not in the project's and not in a scratch note: `bd create "<what to change>" -t task -l factory:lesson -d "<what happened, with bead ids, and the idea>"`, run from the factory repo (`readlink ~/.claude/skills/factory`, two levels up). The retro starts from these. A demo or test run of the factory itself files none: it puts what it noticed in its report instead, since its tracker is not the factory's. On 2026-11-28 a run's notes lived in a scratch file; the owner had to ask whether the factory work was saved, and another session re-filed them by hand.
+When something in the run says the factory itself should change (a step you had to improvise, a rule that misled a worker, an agent that caught nothing, a check that would have saved a round), file it at once in the factory's own tracker, not in the project's and not in a scratch note: `bd create "<what to change>" -t task -l factory:lesson -d "<what happened, with bead ids, and the idea>"`, run from the factory repo (`readlink ~/.claude/skills/factory`, two levels up). The retro starts from these. A demo or test run of the factory itself files none: it puts what it noticed in its report instead, since its tracker is not the factory's.
 
 ## Never idle, never needing a nudge
 
