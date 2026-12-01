@@ -227,6 +227,20 @@ check "kj-xfm.18: times lists each finished agent with its outcome and brief" ba
 r3=$(bd create "old task" -t task --parent $epic -d d --acceptance "- x" --silent)
 bd update $r3 --set-metadata agent_live=reviewer@$(date -u +%FT%TZ),bogus >/dev/null
 check "kj-xfm.18: an old agent_live with no brief or log still reads, and reports into a new log" bash -c '"$0" status "$2" | grep -q "agent  $1 reviewer for" && "$0" reported "$1" --role reviewer >/dev/null && bd show "$1" --json | grep -q "agent_log.*reviewer"' "$K" $r3 $epic
+tk=$(bd create "token task" -t task --parent $epic -d d --acceptance "- x" --silent)
+"$K" spawned $tk --role builder >/dev/null; "$K" reported $tk --role builder --outcome done --tokens 41250 >/dev/null
+"$K" spawned $tk --role reviewer >/dev/null; bd update $tk --set-metadata reviewed_at=2999-01-01T00:00:00Z >/dev/null; "$K" reported $tk --role reviewer --tokens 8750 >/dev/null
+check "kj-tok: reported --tokens is kept on the agent's log entry, also for an agent its stage stamp had ended" bash -c "$(declare -f logof)"'; logof "$0" | python3 -c "import json,sys; l=json.load(sys.stdin); assert [e.get(\"tokens\") for e in l]==[41250,8750] and l[0][\"outcome\"]==\"done\", l"' $tk
+check "kj-tok: koujou times adds up the tokens the agents reported and says how many gave none" bash -c 'o=$("$0" times "$1"); echo "$o" | grep -q "^  agent tokens: 50,000 ([0-9]* agent(s) not recorded)" && echo "$o" | grep -q "builder .* 41,250 tok"' "$K" $epic
+check "kj-tok: --tokens that is not a whole number, or without --role, is an error" bash -c '! "$0" reported "$1" --role builder --tokens lots 2>/dev/null && ! "$0" reported "$1" --all --tokens 5 2>/dev/null' "$K" $tk
+check "kj-esc: an epic that has not shipped has no escaped line" bash -c '! "$0" times "$1" | grep -q "escaped since shipping"' "$K" $epic
+before=$(bd create "found during the run" -t bug -p 3 --deps discovered-from:$tk -d d --silent)
+sleep 1; bd update $epic --set-metadata shipped_at=$(date -u +%FT%TZ) >/dev/null; sleep 2
+late=$(bd create "found in use after it shipped" -t bug -p 2 --deps discovered-from:$tk -d d --silent)
+other=$(bd create "a bug from somewhere else" -t bug -p 2 -d d --silent)
+check "kj-esc: koujou times counts the bugs discovered from the epic's work after it shipped, and no others" bash -c '"$0" times "$1" | grep -qx "  escaped since shipping: 1 bug(s): $2"' "$K" $epic $late
+bd update $epic --unset-metadata shipped_at >/dev/null 2>&1 || bd update $epic --set-metadata shipped_at= >/dev/null
+bd close $before $late $other -r "test fixture" >/dev/null
 check "status shows what waits on the user and the machine" bash -c 'o=$("$0" status); echo "$o" | grep -q "^waiting on you:" && echo "$o" | grep -q "^machine:"' "$K"
 
 echo "  koujou board"
@@ -451,6 +465,12 @@ printf '# Factory profile\n\n## Beads\n\n- Prefix: `ws`\n- Tracker: `../ws` (the
 check "kj-xfm.4: FACTORY.md's Tracker line points the code repository at it" bash -c 'cd "$1" && "$0" ready "$2" 2>/dev/null | grep -q "^$3 "' "$K" "$WORK/declared" $nepic $ntask
 check "kj-xfm.4: …and its worktrees, the path read from the main checkout" bash -c 'cd "$1" && "$0" budget "$2" | grep -q "^within budget"' "$K" "$WORK/elsewhere/declared-wt" $nepic
 check "kj-xfm.4: doctor names the tracker it found" bash -c 'cd "$1" && "$0" doctor 2>&1 | grep -q "ok    tracker: .*ws/.beads"' "$K" "$NEST/packages/prod"
+check "kj-2c4: with no profile in the code repository or above it, ship says so (the situation is real)" bash -c 'cd "$1" && "$0" ship --dry-run 2>&1 | grep -q "no FACTORY.md"' "$K" "$WORK/elsewhere/prod-wt"
+cp "$TESTS_DIR/fixtures/todo/FACTORY.md" "$NEST/FACTORY.md"
+for where in "$WORK/elsewhere/prod-wt" "$NEST/packages/.factory-worktrees/prod-near"; do
+  check "kj-2c4: ship from ${where#$WORK/} reads the workspace's profile, above the code repository" bash -c 'cd "$1" && "$0" ship --dry-run 2>&1 | grep -q "would: run the gate: "' "$K" "$where"
+done
+rm -f "$NEST/FACTORY.md"
 
 echo "  koujou doctor: a stale profile (kj-xfm.2)"
 mkdir -p "$WORK/stale" && cd "$WORK/stale" && git init -q -b main
@@ -616,7 +636,9 @@ check "kj-po8.1: a fix that landed after the last validation is validate again" 
 bd update $ne --set-metadata validated_at=2999-01-01T00:00:00Z >/dev/null
 check "kj-po8.1: validated and not shipped is ship" test "$(step $ne)" = ship
 bd update $ne --set-metadata pr_merged_at=$(now) >/dev/null
-check "kj-po8.1: shipped (pr_merged_at) with no retro_at is retro" test "$(step $ne)" = retro
+check "kj-5xx: merged (pr_merged_at) with no shipped_at is still ship: the deploy check is not the retro's" bash -c 'echo "$1" | grep -q "^ship .*no shipped_at"' _ "$(nx $ne)"
+bd update $ne --set-metadata shipped_at=$(now) >/dev/null
+check "kj-po8.1: shipped (shipped_at) with no retro_at is retro" test "$(step $ne)" = retro
 bd update $ne --set-metadata retro_at=$(now) >/dev/null
 check "kj-po8.1: shipped and retro_at is done" test "$(step $ne)" = done
 

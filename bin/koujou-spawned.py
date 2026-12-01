@@ -11,7 +11,8 @@ again once the user raises the budget. An issue with no epic, pass label or pare
 With --role it also marks the agent live (`agent_live`, "role@start,…"), and `--for "<one-line brief>"` records
 what it is for (`agent_brief`, a JSON object keyed by "role@start", kept apart so readers of agent_live are unchanged).
 When the agent ends (koujou reported, or its stage stamped: built_at, reviewed_at, validated_at) an entry goes on the
-issue's `agent_log`: a JSON list of {role, brief, start, end, outcome[, resumed]}."""
+issue's `agent_log`: a JSON list of {role, brief, start, end, outcome[, resumed][, tokens]}; `tokens` is what the
+agent's result said it used (koujou reported --tokens), which `koujou times` adds up."""
 import importlib.util
 import json
 import pathlib
@@ -105,7 +106,7 @@ def live_agents(meta):
     return out
 
 
-def rewrite(meta, live, ended):
+def rewrite(meta, live, ended, tokens=None):
     """--set-metadata flags that leave `live` ("role@start" strings) live and log `ended` [(role@start, end, outcome)],
     plus every agent its stage stamp has ended; briefs and resumed marks of agents no longer live are dropped."""
     log = [e for e in _json(meta.get("agent_log"), []) if isinstance(e, dict)]
@@ -114,7 +115,7 @@ def rewrite(meta, live, ended):
     for key, end, outcome in ended:
         role, _, at = key.partition("@")
         if (role, at) not in have:
-            log.append(_entry(meta, role, at, end, outcome))
+            log.append({**_entry(meta, role, at, end, outcome), **({"tokens": tokens} if tokens is not None else {})})
             have.add((role, at))
     b = {k: v for k, v in briefs(meta).items() if k in live}
     resumed = [k for k in _json(meta.get("agent_resumed"), []) if k in live]
@@ -123,15 +124,20 @@ def rewrite(meta, live, ended):
 
 
 def reported(args):
-    """koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] | --all: the agent has reported; it is
-    no longer live, and goes on the issue's agent_log with that outcome ("reported" when none is given)."""
+    """koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] [--tokens <n>] | --all: the agent has
+    reported; it is no longer live, and goes on the issue's agent_log with that outcome ("reported" when none is given)
+    and the tokens its result said it used."""
     def opt(name):
         return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
-    role, outcome = opt("--role"), opt("--outcome")
-    ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("--role", "--outcome"))]
-    flags = [a for a in args if a.startswith("-") and a not in ("--role", "--all", "--outcome")]
+    role, outcome, tokens = opt("--role"), opt("--outcome"), opt("--tokens")
+    ids = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in ("--role", "--outcome", "--tokens"))]
+    flags = [a for a in args if a.startswith("-") and a not in ("--role", "--all", "--outcome", "--tokens")]
     if not ids or not (role or "--all" in args):
-        sys.exit("usage: koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] | --all")
+        sys.exit("usage: koujou reported <id>... --role <role> [--outcome done|blocked|fail|pass] [--tokens <n>] | --all")
+    if "--tokens" in args:
+        if not role or not str(tokens or "").isdigit():
+            sys.exit("--tokens is a whole number, the total the agent's result reported, and needs --role")
+        tokens = int(tokens)
     if outcome is not None and outcome not in OUTCOMES:
         sys.exit(f"--outcome is one of: {', '.join(OUTCOMES)}")
     now = datetime.now(timezone.utc).strftime(FMT)
@@ -143,16 +149,16 @@ def reported(args):
         parts = [f"{r}@{t.strftime(FMT)}" for r, t in live_agents(meta)]
         gone = parts if not role else [p for p in parts if p.startswith(role + "@")][:1]  # the oldest of that role
         keep = [p for p in parts if p not in gone]
-        bd("update", i, *rewrite(meta, keep, [(p, now, outcome or "reported") for p in gone]), *flags)
-        if not gone and role and outcome:
+        bd("update", i, *rewrite(meta, keep, [(p, now, outcome or "reported") for p in gone], tokens), *flags)
+        if not gone and role and (outcome or tokens is not None):
             # Already ended by its stage stamp (built_at, reviewed_at, validated_at), which logged it with the stage as
             # its outcome; the agent's own report is the better word, so it replaces that on its latest entry.
             log = json.loads(((show(i) or {}).get("metadata") or {}).get("agent_log") or "[]")
             last = next((e for e in reversed(log) if e.get("role") == role), None)
             if last is not None:
-                last["outcome"] = outcome
+                last.update({k: v for k, v in (("outcome", outcome), ("tokens", tokens)) if v is not None})
                 bd("update", i, "--set-metadata", "agent_log=" + json.dumps(log, separators=(",", ":")), *flags)
-                print(f"{i}: {role} had already ended at its stage stamp; its logged outcome is now {outcome}")
+                print(f"{i}: {role} had already ended at its stage stamp; its logged outcome is now {last.get('outcome')}")
                 continue
         print(f"{i}: {len(keep)} agent(s) still live")
 

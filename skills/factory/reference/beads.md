@@ -69,7 +69,7 @@ bd create "<title>" -t bug -p 3 -l factory:deferred --deps discovered-from:<task
   --body-file bug.md --acceptance "<...>" --validate
 ```
 
-A bug description needs a `## Steps to Reproduce` section with observed and expected behaviour.
+A bug description needs a `## Steps to Reproduce` section with observed and expected behaviour. A bug found in shipped work is linked `discovered-from:<its epic or task>`; `koujou times` counts it as escaped.
 
 ## Gates (waiting on a human)
 

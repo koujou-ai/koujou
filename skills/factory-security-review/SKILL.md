@@ -5,7 +5,7 @@ description: Standalone, on-demand security review of a branch, an epic, a pass 
 
 # Factory: security review (on demand)
 
-The delivery loop (`factory-run`) does not run a security review. It used to, and on shukka v1 the security loop took most of an 18-hour run: untimed agents building live proofs for 12–16 hours each, then findings turned into a second, serial build loop. The user took it out on 2026-11-22. This skill is the same review, run when the user asks for it, on whatever they point it at, and its findings become beads; it does not hold up a merge unless the user says so.
+The delivery loop (`factory-run`) does not run a security review. It did once, and made runs several times slower. This skill is the same review, run when the user asks for it, on whatever they point it at, and its findings become beads; it does not hold up a merge unless the user says so.
 
 ## Inputs
 

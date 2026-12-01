@@ -37,6 +37,26 @@ def fmt(s):
     return f"{h}h{m:02d}m" if h else (f"{m}m{s % 60:02d}s" if m else f"{s}s")
 
 
+def escaped(epic, ids):
+    """Bugs filed after the epic shipped that say they were discovered from it or from one of its issues: what the
+    run let through. None when the epic has not shipped. One `bd export`."""
+    shipped = ts((epic.get("metadata") or {}).get("shipped_at"))
+    if not shipped:
+        return None
+    out = subprocess.run(["bd", "export", "--all", "--readonly"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    of, found = set(ids) | {epic["id"]}, []
+    for line in out.stdout.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        made = ts(d.get("created_at")) if isinstance(d, dict) else None
+        if made and d.get("issue_type") == "bug" and made > shipped and any(
+                x.get("type") == "discovered-from" and x.get("depends_on_id") in of for x in d.get("dependencies") or []):
+            found.append(d["id"])
+    return sorted(found)
+
+
 def main(args):
     if not args or (args[0] == "--label" and len(args) < 2):
         sys.exit("usage: koujou times <epic-id> | --label <label>")
@@ -123,6 +143,9 @@ def main(args):
         if "validate_rounds" in m:
             print(f"  validation rounds: {m['validate_rounds']}"
                   + (f" (open fix-now bugs after each: {str(m['round_open']).replace(',', ', ')})" if m.get("round_open") else ""))
+    esc = escaped(epic, ids) if epic else None
+    if esc is not None:
+        print(f"  escaped since shipping: {len(esc)} bug(s)" + (": " + ", ".join(esc) if esc else ""))
     if runs_total or run_level:
         print(f"  agents spawned: {runs_total + run_level}"
               + (f" ({runs_total} on tasks, {run_level} for the run: the epic review, the validator, scouts)" if run_level
@@ -134,9 +157,13 @@ def main(args):
     if finished:
         finished.sort(key=lambda f: str(f[1].get("end") or ""))
         print(f"  agents finished: {len(finished)}")
+        told = [e["tokens"] for _, e in finished if isinstance(e.get("tokens"), int)]
+        if told:  # what each agent's result said it used; the orchestrator's own tokens are not in it
+            print(f"  agent tokens: {sum(told):,}" + (f" ({len(finished) - len(told)} agent(s) not recorded)" if len(told) < len(finished) else ""))
         for i, e in finished:
             print(f"    {i}  {str(e.get('role', '?')):<11} {fmt(dur(ts(e.get('start')), ts(e.get('end')))):>6}  "
-                  f"{str(e.get('outcome') or '-'):<9}" + (" (resumed)" if e.get("resumed") else "")
+                  f"{str(e.get('outcome') or '-'):<9}" + (f" {e['tokens']:>9,} tok" if isinstance(e.get("tokens"), int) else "")
+                  + (" (resumed)" if e.get("resumed") else "")
                   + (f"  {e['brief']}" if e.get("brief") else ""))
     print("  build = claim to builder done (incl. retries) · review = to review pass · "
           "queue = to landing on the epic branch · '-' = not recorded")

@@ -12,8 +12,8 @@ a pass that died would leave such a field stale. One `bd export` read.
   epic-review        every task landed; no `epic_reviewed_at`
   validate           reviewed; no `validated_at`, or a fix landed after it
   fix                open fix-now bugs after a validation round (triage recorded by `koujou converge --record`)
-  ship               validated; no `pr_merged_at` / `shipped_at`
-  retro              shipped; no `retro_at`
+  ship               validated; no `shipped_at` (merged with the deploy unchecked is still ship)
+  retro              shipped (`shipped_at`, or closed); no `retro_at`
   done               shipped and the retro is done
   parked             the loop parked it (its parked.json), and the reason it was parked still holds
 
@@ -149,7 +149,11 @@ def underlying(issues, sel):
     def res(step, detail, ready=(), blocked_by=()):
         return {"epic": sel, "step": step, "detail": detail, "ready": list(ready), "blocked_by": list(blocked_by)}
 
-    shipped = bool(hm.get("pr_merged_at") or hm.get("shipped_at")) or (holder is not None and holder.get("status") == "closed")
+    closed = holder is not None and holder.get("status") == "closed"
+    if hm.get("pr_merged_at") and not hm.get("shipped_at") and not closed and not direct(holder):
+        # merged is not shipped: the deploy check, shipped_at and the close are factory-ship's, not the retro's (kj-5xx)
+        return res("ship", "merged (pr_merged_at); no shipped_at: finish factory-ship (the deploy check, stamp, close)")
+    shipped = bool(hm.get("pr_merged_at") or hm.get("shipped_at")) or closed
     if shipped:
         if direct(holder):
             return res("done", "Direct: shipped")

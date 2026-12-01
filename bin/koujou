@@ -10,7 +10,7 @@
 #   koujou status [<epic-id> | --label <label>]   one screen: runs, budget, live agents past their box, asks, strays
 #   koujou tidy [--repo <code repo>] [--base <branch>]   beads that look stale (shipped, done, abandoned), with the command that fixes each; changes nothing
 #   koujou spawned <id>... [--role <role>] [--for "<brief>"] [--resumed]   count an agent run (--role tracks it live, --for says what it is for; --resumed: live again, not counted)
-#   koujou reported <id> --role <role> [--outcome done|blocked|fail|pass] | --all   that agent (or every agent on it) has reported; no longer live, and logged on the issue
+#   koujou reported <id> --role <role> [--outcome done|blocked|fail|pass] [--tokens <n>] | --all   that agent (or every agent on it) has reported; no longer live, and logged on the issue
 #   koujou budget <epic-id> | --label <label>   is the run inside its budget of agents and time? (spawned checks it too)
 #   koujou converge <epic-id> | --label <label> [--record]   may the fix loop go on? answered from the run's record
 #   koujou next <epic-id> | --label factory:pass-<n> | --queue [--json]   the epic's next step (approval, wave, review, validate, fix, ship, retro, done, blocked, parked), from beads and git
@@ -252,7 +252,10 @@ now() { date -u +%FT%TZ; }
 # a gate is often one word (`tests/run.sh`), and the row may go on to name another command. A cell that starts
 # with "none" has no command, whatever its explanation quotes.
 profile_path() { local top main; top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1; main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
-  if [[ -f "$top/FACTORY.md" ]]; then printf '%s' "$top/FACTORY.md"; elif [[ -f "$main/FACTORY.md" ]]; then printf '%s' "$main/FACTORY.md"; else return 1; fi; }
+  if [[ -f "$top/FACTORY.md" ]]; then printf '%s' "$top/FACTORY.md"; return 0; elif [[ -f "$main/FACTORY.md" ]]; then printf '%s' "$main/FACTORY.md"; return 0; fi
+  # a code repository nested in the workspace repository that holds the profile: the nearest FACTORY.md above its main checkout
+  local d; d="$(dirname "${main:-$top}")"
+  while :; do [[ -f "$d/FACTORY.md" ]] && { printf '%s' "$d/FACTORY.md"; return 0; }; [[ "$d" == / ]] && return 1; d="$(dirname "$d")"; done; }
 profile_cell() { grep -m1 "^| $1 |" "$2" | awk -F'`' -v first="${3:-}" '$1 ~ /^\| [^|]* \| *[Nn]one/ { exit } { if (first == "") for (i = 2; i <= NF; i += 2) if ($i ~ / /) { print $i; exit } if (NF >= 2) print $2 }' || true; }
 profile_base() { local b; b="$(sed -n 's/^- Base branch: `\([^`]*\)`.*/\1/p' "$1" | head -1)"; printf '%s' "${b:-main}"; }
 
