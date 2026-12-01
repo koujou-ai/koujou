@@ -161,7 +161,7 @@ Wave 2: 1 issues
 Max parallelism: 3
 ```
 
-**3. The swarm builds.** Each ready task gets a worktree and a builder; a QA tester writes acceptance tests alongside. Reviewers pass or bounce each branch; passing branches land one at a time, and the rest rebase. There is no security stage in the loop: run `/factory-security-review` on the branch or the pull request when you want one.
+**3. The builders build.** Each ready task gets a worktree and a builder, three at most at once, who writes its acceptance tests too (a separate QA tester only for large work). The orchestrator checks each finished branch against its tests and the gate and sends it back or lands it; branches land one at a time, and the rest rebase. One independent reviewer then reads the assembled epic. There is no security stage in the loop: run `/factory-security-review` on the branch or the pull request when you want one.
 
 **4. QA.** The acceptance suite runs and a validator uses the real product, locally. Bugs are triaged: fix now (back into the loop) or defer to the next phase.
 

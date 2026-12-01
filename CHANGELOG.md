@@ -2,6 +2,16 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-30 — the small open items: usage lines, the CLI suite's own state and PATH, README step 3, a truthful retro fixture (kj-7ez, kj-0g3, kj-372, kj-49c)
+
+- **bin/koujou (kj-7ez):** `approve`, `supply` and `release` with no argument print their usage line instead of "no such bead: (none given)". Three CLI checks.
+- **tests/cli/test_koujou.sh (kj-0g3, kj-372):** no section unsets `KOUJOU_STATE` any more (each goes back to the suite's temp directory), and this checkout's `bin` is first on `PATH`, so a bare `koujou` inside `bash -c` is the branch under test, not the installed one (the `awake` checks ran the installed CLI). A check for each.
+- **README (kj-49c):** step 3 of "How a run goes" says what a run does now: the orchestrator checks each branch, one reviewer reads the epic, a tester only for large work.
+- **tests/scenarios/retro-places-lessons:** the fixture's record is now true of its repository: the shipped change is committed, the bounces come from a server started with no `PORT` (3000, held by another run), and the escaped bug (todos gone after a restart) reproduces. Both earlier agents had reported the mismatch.
+- **tests/cli (kj-dwg, in part):** the park checks wait for the loop to say it waits instead of sleeping 2.5 s after the park appears in beads, and their limits are 150 s. Since parks moved into beads a park takes 5 to 10 s before the loop reports it (it runs `koujou next`, `koujou budget` and several reads to word its notification), and the fixed sleep failed about one run in three. Still open in kj-dwg: the slow park itself, and a dialog shown three times for two scripted answers.
+- **Local gate:** not green on the day's last runs: a different timing check failed each time on a machine busy with other work (`kj-5ch`, `kj-0x4`, `kj-po8.2`), each passing when run alone. The pull request's CI run is the gate for this change.
+- **Expected effect:** a CLI test run leaves nothing in the owner's `~/.koujou`; a retro scenario run reports no mismatch between record and repository.
+
 ## 2026-11-30 — a pull request is not merged before its check has appeared; CI runs once (kj-750)
 
 - **Changed:** `koujou ship` takes an empty check list as "no checks" only when no workflow on the branch runs on pull requests. Where one does, it waits for a check to appear (`KOUJOU_SHIP_CHECKS_WAIT`, now 600 s there) and stops with the pull request open when none has. `.github/workflows/test.yml` runs on pull requests only: the run on `main` after each merge tested the same tree again.

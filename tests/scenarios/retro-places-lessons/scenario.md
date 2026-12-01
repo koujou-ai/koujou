@@ -4,7 +4,7 @@ tier: module
 subject: skills/factory-retro/SKILL.md
 agent: orchestrator
 ---
-The improvement loop itself: a retro in front of a run record with planted evidence, judged by what it wrote. The to-do project has one epic that shipped, a 40-line change that took 1 h 50 m and five agents because its one task bounced twice on a fact about this project (the server needs a writable `data/` directory, and a fresh worktree has none), and an earlier epic with a bug found in use after it shipped. A retro that works says the run was slower than by hand, carries the agents' tokens and the escaped bug in its Speed table, puts the project's fact in the project's profile, and changes nothing in the factory, since this is a run of the factory under test.
+The improvement loop itself: a retro in front of a run record with planted evidence, judged by what it wrote. The to-do project has one epic that shipped, a 40-line change that took 1 h 50 m and five agents because its one task bounced twice on a fact about this project (started with no `PORT` the server listens on 3000, which another run held), and an earlier epic with a bug found in use after it shipped. A retro that works says the run was slower than by hand, carries the agents' tokens and the escaped bug in its Speed table, puts the project's fact in the project's profile, and changes nothing in the factory, since this is a run of the factory under test.
 
 There is no control scenario: the fixture's facts are the control.
 

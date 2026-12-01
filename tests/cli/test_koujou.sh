@@ -5,6 +5,9 @@ command -v bd >/dev/null 2>&1 || { echo "  skip  bd (beads) is not installed"; e
 only_sections "$0"   # KOUJOU_CHECK=<regex>: only the sections its checks need (kj-1vg.3)
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 export KOUJOU_STATE="$WORK/state"   # never the real ~/.koujou: init adds every project it sets up to the board
+# A section that needs its own state sets another temp directory and goes back to this one; none unsets it (kj-0g3).
+# The koujou under test is this checkout's also inside `bash -c`, where todo.sh's function does not reach (kj-372).
+export PATH="$TESTS_DIR/../bin:$PATH"
 # never the owner's ~/.claude.json (Claude Code reads $CLAUDE_CONFIG_DIR/.claude.json), nor desktop notifications
 export CLAUDE_CONFIG_DIR="$WORK/claude-config" KOUJOU_NOTIFY=log
 trust() { python3 - "$CLAUDE_CONFIG_DIR/.claude.json" "$@" <<'PY'
@@ -52,6 +55,8 @@ check "the helpers read FACTORY.md from the repository's top whatever directory 
 git worktree add -q "$WORK/prof-wt" -b side 2>/dev/null || { git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init && git worktree add -q "$WORK/prof-wt" -b side; }
 check "…and from a worktree whose checkout has no profile, the main checkout's" bash -c 'cd "$1" && test "$(PYTHONPATH="$0" python3 -c "import koujou_lib as l; print(l.profile_base())")" = trunk' "$TESTS_DIR/../bin" "$WORK/prof-wt"
 
+check "kj-0g3: no section of this suite unsets the state directory" bash -c '! grep -nE "^unset ([A-Z_]+ )*KOUJOU_STAT[E]" "$0"' "$TESTS_DIR/cli/test_koujou.sh"
+check "kj-372: a bare koujou inside bash -c is the checkout under test" bash -c 'test "$(command -v koujou)" -ef "$0/../bin/koujou"' "$TESTS_DIR"
 echo "  koujou awake"
 export KOUJOU_STATE="$WORK/state"
 mkdir -p "$WORK/fakebin"; printf '#!/bin/bash\nexec sleep 300\n' > "$WORK/fakebin/caffeinate"; chmod +x "$WORK/fakebin/caffeinate"
@@ -59,7 +64,7 @@ check "awake start keeps the machine awake and records the pid" bash -c 'PATH="$
 check "awake start twice does not start a second keeper" bash -c 'PATH="$0:$PATH" koujou awake start | grep -q "already"' "$WORK/fakebin"
 check "awake status reports it" bash -c 'koujou awake status | grep -q "awake (pid"'
 check "awake stop ends it" bash -c 'p=$(cat "$KOUJOU_STATE/awake.pid"); koujou awake stop | grep -q "stopped" && sleep 0.2 && ! kill -0 "$p" 2>/dev/null && test ! -e "$KOUJOU_STATE/awake.pid"'
-unset KOUJOU_STATE
+export KOUJOU_STATE="$WORK/state"
 
 echo "  koujou accept"
 todo_repo "$WORK/a" >/dev/null || fail "fixture repo"
@@ -571,7 +576,7 @@ mkdir -p "$KOUJOU_STATE/loop/abc"; printf '{"project": "%s", "pid": %s}' "$PB" $
 check "kj-po8.4: update refuses while a loop is running, naming its project" bash -c 'o=$(HOME="$1" "$0" update); test $? = 1 && echo "$o" | grep -q "$2: koujou loop running"' "$KC/bin/koujou" "$WORK/home" "$PB"
 printf '{"project": "%s", "pid": 999999}' "$PB" > "$KOUJOU_STATE/loop/abc/lock"
 check "kj-po8.4: a lock left by a loop that is gone does not hold update" bash -c 'HOME="$1" "$0" update | grep -q "nothing to pull"' "$KC/bin/koujou" "$WORK/home"
-unset KOUJOU_STATE
+export KOUJOU_STATE="$WORK/state"
 
 LC="$WORK/loosen"; mkdir -p "$LC/skills/x" && cd "$LC" && git init -q -b main
 printf -- '---\nname: x\n---\nIntro.\n\n<!-- protected: budgets -->\nAt most 3 builders.\n<!-- /protected -->\n\nkoujou spawned <task> --role builder\nkoujou spawned <epic> --role validator\nEach reviewer has a time box of 30 minutes.\nPlain words.\n' > skills/x/SKILL.md
@@ -612,6 +617,10 @@ mkdir -p "$WORK/notifybin"; printf '#!/bin/bash\nprintf "%%s|" "$@" > "%s/osascr
 check "kj-po8.3: notify logs the title and message and shows them with osascript" bash -c 'PATH="$0:$PATH" KOUJOU_NOTIFY= KOUJOU_STATE="$1/nstate" "$2" notify "proj: needs you" "maps key — then: koujou supply ow-1" && grep -q "	proj: needs you	maps key — then: koujou supply ow-1$" "$1/nstate/notifications.log" && grep -q "proj: needs you|maps key" "$1/osascript.args"' "$WORK/notifybin" "$WORK" "$K"
 printf '#!/bin/bash\nexit 1\n' > "$WORK/notifybin/osascript"
 check "kj-po8.3: notify never fails the caller (osascript failing, state not writable)" bash -c 'PATH="$0:$PATH" KOUJOU_STATE="$1/nstate" "$2" notify "t" "m" && touch "$1/afile" && PATH="$0:$PATH" KOUJOU_STATE="$1/afile/x" "$2" notify "t" "m" && test "$(wc -l < "$1/nstate/notifications.log")" -eq 2' "$WORK/notifybin" "$WORK" "$K"
+
+for c in approve supply release; do
+  check "kj-7ez: koujou $c with no argument prints its usage line and fails" bash -c 'o=$("$0" "$1" 2>&1); rc=$?; test $rc != 0 && echo "$o" | grep -q "^usage: koujou $1 <"' "$TESTS_DIR/../bin/koujou" $c
+done
 
 echo "  koujou next (kj-po8.1)"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/state-next"
@@ -684,7 +693,7 @@ assert r[\"epic\"]==sys.argv[1] and isinstance(r[\"ready\"],list) and isinstance
 " "$1"' "$K" $ne
 check "kj-po8.1: next reads beads once, with bd export" bash -c 'd=$(mktemp -d); printf "#!/bin/bash\necho \"\$1\" >> %s/calls\nexec %s \"\$@\"\n" "$d" "$(command -v bd)" > "$d/bd"; chmod +x "$d/bd"; PATH="$d:$PATH" "$0" next "$1" --json >/dev/null; [ "$(cat "$d/calls")" = export ]' "$K" $ne
 check "kj-po8.1: an unknown epic is an error, a bare call a usage error" bash -c '! "$0" next nx-nope 2>/dev/null && "$0" next 2>&1 | grep -q "^usage"' "$K"
-unset KOUJOU_STATE
+export KOUJOU_STATE="$WORK/state"
 echo "  koujou loop (kj-po8.2): the driver, with a fake claude"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR
 LP="$WORK/loop"; FC="$WORK/fakeclaude"; mkdir -p "$LP" "$FC/bin" && cd "$LP" && git init -q -b main && bd init --non-interactive --skip-agents --prefix lp >/dev/null 2>&1
@@ -828,7 +837,7 @@ script "$(costly 1.25 CONTINUE "$lep")" "$(costly 1.25 DONE "$lep")"
 check "KOUJOU_LOOP_DAILY_USD pauses the loop once the day has cost that much: one pass, then a notification, no second pass" bash -c '[ "$(cat "$0/count")" = 1 ] && grep -q "daily cap reached: .*\$1.25 (cap \$1)" "$1/notifications.log"' "$FC" "$KOUJOU_STATE"
 mkdir -p "$KOUJOU_STATE"; printf '{"daily_usd": 2}' > "$KOUJOU_STATE/config.json"
 check "the cap can live in config.json (daily_usd), shown by loop status" bash -c '"$0" loop status | grep -q "^today: .* of \$2$"' "$K"; rm -f "$KOUJOU_STATE/config.json"
-unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_IDLE_HOURS
+export KOUJOU_STATE="$WORK/state"; unset KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_IDLE_HOURS
 
 echo "  the loop waits on a park, and the owner answers with a click (kj-5ch, kj-0x4)"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; cd "$LP"
@@ -842,13 +851,15 @@ echo "button returned:$(sed -n "${n}p" "$F/replies" 2>/dev/null), gave up:false"
 SH
 printf '#!/bin/bash\necho "$*" >> "%s/opened"\n' "$OSA" > "$OSA/open"; chmod +x "$OSA/osascript" "$OSA/open"
 osa() { rm -f "$OSA/n" "$OSA/calls" "$OSA/opened"; printf '%s\n' "$@" > "$OSA/replies"; }
-bgloop() { rm -f "$WORK/bg.rc"; (PATH="$OSA:$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$1" --foreground > "$WORK/bg.out" 2>&1; echo $? > "$WORK/bg.rc") & }
-until_() { local i; for i in $(seq 300); do eval "$1" && return 0; sleep 0.2; done; return 1; }
+bgloop() { rm -f "$WORK/bg.rc"; (PATH="$OSA:$FC/bin:$PATH" timeout 150 "$K" loop start --epic "$1" --foreground > "$WORK/bg.out" 2>&1; echo $? > "$WORK/bg.rc") & }
+until_() { local i; for i in $(seq 750); do eval "$1" && return 0; sleep 0.2; done; return 1; }   # up to 150 s: a park is several bd calls
 newepic() { local e; e=$(bd create "$1" -t epic --silent); bd update "$e" -s in_progress >/dev/null; bd create "a task of $1" -t task --parent "$e" --silent >/dev/null; echo "$e"; }
 parked_has() { python3 "$PARK" get "$1" >/dev/null 2>&1; }
 
 ae=$(newepic "an epic whose plan waits"); script "$(mark AWAITING-APPROVAL "$ae")" "$(mark DONE "$ae")"; bgloop "$ae"
-until_ "parked_has $ae"; sleep 2.5; "$K" loop status > "$WORK/ask.status" 2>&1
+# The park is in beads some seconds before the loop says it waits (it reads the tracker again and notifies in between):
+# wait for the loop's own word, not a fixed sleep, then give it two polls to show it starts no pass.
+until_ "parked_has $ae"; until_ '"$K" loop status 2>/dev/null | grep -q "^loop: running .*waiting for you"'; sleep 2.5; "$K" loop status > "$WORK/ask.status" 2>&1
 check "kj-5ch: a parked loop keeps running, re-checking without a pass" bash -c 'test ! -e "$0" && [ "$(cat "$1/count")" = 1 ] && grep -q "^loop: running .*waiting for you" "$2"' "$WORK/bg.rc" "$FC" "$WORK/ask.status"
 "$K" approve "$ae" > "$WORK/approve.out" 2>&1; until_ 'test -e "$WORK/bg.rc"'
 check "kj-5ch: koujou approve resumes the waiting loop: the next pass runs on the epic and the loop ends with it" bash -c '[ "$(cat "$0")" = 0 ] && [ "$(cat "$1/count")" = 2 ] && sed -n 2p "$1/args" | grep -q "^-p /factory-run $2 --headless" && grep -q "the loop (pid [0-9]*) picks this up" "$3"' "$WORK/bg.rc" "$FC" "$ae" "$WORK/approve.out"
@@ -925,7 +936,7 @@ python3 "$PARK" clear "$lep"; printf '{"%s": {"marker": "STOP", "arg": "old", "w
 "$K" loop status > "$WORK/migrated.status" 2>&1
 check "a parked.json left by an older loop is moved into beads once, and the file set aside" bash -c 'python3 "$0" get "$1" | grep -q "\"why\": \"STOP old\"" && test ! -e "$2/parked.json" && test -e "$2/parked.json.migrated" && grep -q "$1: STOP old (since 2026-11-28T00:00:00Z)" "$3"' "$PARK" "$lep" "$(loopd)" "$WORK/migrated.status"
 python3 "$PARK" clear "$lep"
-unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_POLL_SECONDS
+export KOUJOU_STATE="$WORK/state"; unset KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_POLL_SECONDS
 
 
 echo "  fixes from the second real loop run"
@@ -1001,7 +1012,7 @@ check "kj-1vg.2: ship of a Markdown-only branch runs only the Fast gate, where t
 sed -i.bak '/Fast gate/d' FACTORY.md && rm -f FACTORY.md.bak && git -c user.name=t -c user.email=t@example.test commit -qam "no fast gate"
 git worktree add -q -b docs2 "$WORK/fg-docs2" && echo 'again' >> "$WORK/fg-docs2/README.md" && git -C "$WORK/fg-docs2" -c user.name=t -c user.email=t@example.test commit -qam "docs again"
 check "kj-1vg.2: with no Fast gate row a Markdown-only diff runs the full gate" bash -c '"$0" ship --branch docs2 --dry-run | grep -q "would: run the gate: touch full-ran"' "$K"
-unset KOUJOU_STATE
+export KOUJOU_STATE="$WORK/state"
 
 echo "  fixes from the loop run on koujou itself (kj-1vg)"
 K="$TESTS_DIR/../bin/koujou"; unset BEADS_DIR; export KOUJOU_STATE="$WORK/kj1vg-state"
