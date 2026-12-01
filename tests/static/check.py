@@ -249,6 +249,7 @@ import importlib.util, os
 from datetime import datetime, timezone
 contract_file = ROOT / "bin/contract.json"
 contract = json.loads(contract_file.read_text())
+sys.path.insert(0, str(ROOT / "bin"))  # the helpers import koujou_lib from beside them
 spec = importlib.util.spec_from_file_location("koujou_budget", ROOT / "bin/koujou-budget.py")
 budget = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(budget)
@@ -264,6 +265,33 @@ if ui_copy is None:
     print("  contract: no koujou-ui checkout beside this one (set KOUJOU_UI to compare its copy)")
 elif not ui_copy.exists() or json.loads(ui_copy.read_text()) != contract:
     fail(f"bin/contract.json and {ui_copy} differ: the board reads its copy; change both together")
+
+# 15. no helper uses a name nothing in its file binds: "scripts parse" (8) passes a script that calls a function a
+# refactor took away, and only the command that reaches the line fails. Bound anywhere in the file counts, so this
+# never cries wolf; it caught koujou tidy left without three helpers when they moved to koujou_lib.
+import ast, builtins
+for script in sorted(ROOT.glob("bin/*.py")) + sorted(ROOT.glob("tests/**/*.py")):
+    try:
+        tree = ast.parse(script.read_text())
+    except SyntaxError:
+        continue  # reported by 8
+    bound = set(dir(builtins)) | {"__file__", "__name__", "__doc__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            bound.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in bound:
+            fail(f"{script.relative_to(ROOT)}:{node.lineno}: uses `{node.id}`, which nothing in the file defines or imports")
 
 for w in warns:
     print(f"  warn  {w}")

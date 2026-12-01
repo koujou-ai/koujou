@@ -11,53 +11,19 @@ shukka v1 spawned 135 agents over 61 hours for work its owner would have written
 
 Raising a budget is the user's call: `bd update <epic> --set-metadata agent_budget=<n>` (or time_budget_h=<h>).
 Exit 0 inside the budget, 1 over it."""
-import json
-import pathlib
-import re
-import subprocess
 import sys
 from datetime import datetime, timezone
 
 
+from koujou_lib import CONTRACT, bd, num, ts, profile_limit as profile  # noqa: E402
+
 # The formula's numbers, shared with the board (koujou-ui), which draws the same budget: bin/contract.json.
-CONTRACT = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())
 B = CONTRACT["budget"]
-
-
-def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd failed")
-    return json.loads(out.stdout or "[]")
-
-
-def num(v, default=0):
-    try:
-        return int(float(v))
-    except (TypeError, ValueError):
-        return default
 
 
 def real(v):
     try:
         return float(v) or None
-    except (TypeError, ValueError):
-        return None
-
-
-def profile(name):
-    # FACTORY.md sits at the repository root; read it there whatever directory the command runs in
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
-    try:
-        m = re.search(rf"`?{name}`?\s*:\s*(\d+(?:\.\d+)?)", (pathlib.Path(top or ".") / "FACTORY.md").read_text())
-        return float(m.group(1)) if m else None
-    except OSError:
-        return None
-
-
-def ts(v):
-    try:
-        return datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return None
 

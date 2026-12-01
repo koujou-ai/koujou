@@ -15,70 +15,21 @@ a pass that died would leave such a field stale. One `bd export` read.
   ship               validated; no `shipped_at` (merged with the deploy unchecked is still ship)
   retro              shipped (`shipped_at`, or closed); no `retro_at`
   done               shipped and the retro is done
-  parked             the loop parked it (its parked.json), and the reason it was parked still holds
+  parked             the loop parked it (label factory:parked, metadata `parked`), and the reason it was parked still holds
 
 --queue lists every approved (or Direct) epic and pass not yet done, in priority order, with its step. --json prints one object
 ({epic, step, detail, ready, blocked_by}) or, with --queue, a list of them. Exit 0 unless the call itself is wrong."""
-import hashlib
-import importlib.util
 import json
-import os
-import pathlib
-import re
 import subprocess
 import sys
 
-HERE = pathlib.Path(__file__).parent
-_LABELS = json.loads(pathlib.Path(__file__).resolve().with_name("contract.json").read_text())["labels"]  # shared with the board
-DONE_LABEL = _LABELS["awaiting_merge"]
-HELD = set(_LABELS["held"])
+from koujou_lib import CONTRACT, export, labels, load, meta, num, parks, profile_base  # noqa: E402
+
+DONE_LABEL = CONTRACT["labels"]["awaiting_merge"]   # shared with the board
+HELD = set(CONTRACT["labels"]["held"])
 OUT = {"factory:deferred"}
 
-
-def _spawned():
-    spec = importlib.util.spec_from_file_location("koujou_spawned", HERE / "koujou-spawned.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-SP = _spawned()
-
-
-def export():
-    out = subprocess.run(["bd", "export", "--all", "--readonly"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd export failed")
-    issues = {}
-    for line in out.stdout.splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if d.get("_type", "issue") == "issue" and d.get("id"):
-            issues[d["id"]] = d
-    return issues
-
-
-def labels(d):
-    return set(d.get("labels") or [])
-
-
-def meta(d):
-    m = d.get("metadata") or {}
-    if isinstance(m, str):
-        try:
-            m = json.loads(m)
-        except ValueError:
-            m = {}
-    return m if isinstance(m, dict) else {}
-
-
-def num(v):
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        return 0
+SP = load("spawned")
 
 
 def finished(d):
@@ -89,30 +40,9 @@ def deps(d, kind):
     return [x.get("depends_on_id") for x in d.get("dependencies") or [] if x.get("type") == kind]
 
 
-def parked_entries():
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() or os.getcwd()
-    h = hashlib.sha1(os.path.realpath(top).encode()).hexdigest()[:12]
-    state = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
-    try:
-        got = json.loads((state / "loop" / h / "parked.json").read_text())
-    except (OSError, ValueError):
-        return {}
-    if isinstance(got, list):
-        got = {(x.get("epic") if isinstance(x, dict) else x): (x if isinstance(x, dict) else {}) for x in got}
-    if not isinstance(got, dict):
-        return {}
-    return {k: (v if isinstance(v, dict) else {"arg": str(v)}) for k, v in got.items() if k}
-
-
 def branch_merged(name):
     """Is factory/<name> merged into the profile's base branch? None when there is no such branch."""
-    base = "main"
-    try:
-        m = re.search(r"Base branch:\s*`([^`]+)`", pathlib.Path("FACTORY.md").read_text())
-        base = m.group(1) if m else base
-    except OSError:
-        pass
-    br = f"factory/{name}"
+    base, br = profile_base(), f"factory/{name}"
     if subprocess.run(["git", "rev-parse", "--verify", "-q", br], capture_output=True).returncode != 0:
         return None
     return subprocess.run(["git", "merge-base", "--is-ancestor", br, base], capture_output=True).returncode == 0
@@ -275,7 +205,7 @@ def main(args):
     usage = "usage: koujou next <epic-id> | --label factory:pass-<n> [--json]  |  koujou next --queue [--json]"
     if args == ["--queue"]:
         issues = export()
-        rows = queue(issues, parked_entries())
+        rows = queue(issues, parks(issues))
         if as_json:
             print(json.dumps(rows))
         else:
@@ -288,7 +218,7 @@ def main(args):
     else:
         sys.exit(usage)
     issues = export()
-    r = step_of(issues, sel, parked_entries())
+    r = step_of(issues, sel, parks(issues))
     if as_json:
         print(json.dumps(r))
         return

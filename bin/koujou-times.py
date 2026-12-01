@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 """koujou times <epic-id> | --label <label> — where a factory run's time went, read from beads, and each agent that
 finished: its role, how long it ran, how it ended and what it was for (the issues' `agent_log`)."""
-import importlib.util
-import json
-import pathlib
-import subprocess
 import sys
 from datetime import datetime
 
 
-def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd failed")
-    return json.loads(out.stdout or "[]")
-
-
-def ts(v):
-    try:
-        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
+from koujou_lib import bd, export, load, ts  # noqa: E402
 
 
 def dur(a, b):
@@ -43,14 +28,9 @@ def escaped(epic, ids):
     shipped = ts((epic.get("metadata") or {}).get("shipped_at"))
     if not shipped:
         return None
-    out = subprocess.run(["bd", "export", "--all", "--readonly"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     of, found = set(ids) | {epic["id"]}, []
-    for line in out.stdout.splitlines():
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        made = ts(d.get("created_at")) if isinstance(d, dict) else None
+    for d in export().values():
+        made = ts(d.get("created_at"))
         if made and d.get("issue_type") == "bug" and made > shipped and any(
                 x.get("type") == "discovered-from" and x.get("depends_on_id") in of for x in d.get("dependencies") or []):
             found.append(d["id"])
@@ -72,9 +52,7 @@ def main(args):
         ids = [i["id"] for i in bd("list", "--parent", args[0], "--all", "--limit", "0")]
         title = f"{epic['id']} — {epic['title']}"
 
-    spec = importlib.util.spec_from_file_location("spawned", pathlib.Path(__file__).with_name("koujou-spawned.py"))
-    sp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sp)
+    sp = load("spawned")
     rows, firsts, lasts, runs_total, run_level, finished = [], [], [], 0, 0, []
     for d in (bd("show", *ids) if ids else []):  # one call for all of them
         finished += [(d["id"], e) for e in sp.agent_log(d.get("metadata") or {})]

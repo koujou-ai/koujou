@@ -6,8 +6,6 @@ waiting; the budget; every live agent with its age, flagged OVER BOX past its ti
 `koujou spawned --for` brief). Then what is waiting on the
 user and what is stuck, across the tracker. Then stray processes: anything still running in a task worktree, which
 after a run is a worker's leftover (one builder's `cat` waited on stdin for 63 hours). Read-only."""
-import importlib.util
-import json
 import pathlib
 import re
 import subprocess
@@ -17,18 +15,11 @@ from datetime import datetime, timezone
 HERE = pathlib.Path(__file__).parent
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), HERE / f"{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+from koujou_lib import load, bd as _bd  # noqa: E402
 
 
 def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        return []
-    return json.loads(out.stdout or "[]") or []
+    return _bd(*a, strict=False)  # a status screen shows what it can read
 
 
 def age(t):
@@ -86,7 +77,7 @@ def strays():
 
 
 def main(args):
-    spawned, budget = load("koujou-spawned"), load("koujou-budget")
+    spawned, budget = load("spawned"), load("budget")
     shown_any = False
     for name, sel, listed in runs(args):
         shown_any = True

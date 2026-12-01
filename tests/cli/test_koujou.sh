@@ -47,6 +47,11 @@ check "doctor flags a profile from an older factory, naming what is missing" bas
 grep -v -e '^## Test map' "$TESTS_DIR/fixtures/todo/FACTORY.md" > FACTORY.md
 check "doctor flags a profile with no Test map" bash -c '"$0" doctor 2>&1 | grep -q "predates.*Test map"' "$TESTS_DIR/../bin/koujou"
 
+mkdir -p "$WORK/prof/src/deep" && cd "$WORK/prof" && git init -q -b trunk && printf -- '- Base branch: `trunk`\n\n## Limits\n- max_agent_runs: 7\n- max_fix_depth: 2\n' > FACTORY.md
+check "the helpers read FACTORY.md from the repository's top whatever directory they run in (koujou next and converge read ./FACTORY.md and fell back to defaults)" bash -c 'cd src/deep && test "$(PYTHONPATH="$0" python3 -c "import koujou_lib as l; print(l.profile_base(), int(l.profile_limit(\"max_agent_runs\")), int(l.profile_limit(\"max_fix_depth\")))")" = "trunk 7 2"' "$TESTS_DIR/../bin"
+git worktree add -q "$WORK/prof-wt" -b side 2>/dev/null || { git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init && git worktree add -q "$WORK/prof-wt" -b side; }
+check "…and from a worktree whose checkout has no profile, the main checkout's" bash -c 'cd "$1" && test "$(PYTHONPATH="$0" python3 -c "import koujou_lib as l; print(l.profile_base())")" = trunk' "$TESTS_DIR/../bin" "$WORK/prof-wt"
+
 echo "  koujou awake"
 export KOUJOU_STATE="$WORK/state"
 mkdir -p "$WORK/fakebin"; printf '#!/bin/bash\nexec sleep 300\n' > "$WORK/fakebin/caffeinate"; chmod +x "$WORK/fakebin/caffeinate"
@@ -645,11 +650,12 @@ check "kj-po8.1: shipped and retro_at is done" test "$(step $ne)" = done
 pe=$(bd create "parked epic" -t epic -p 2 --silent); pt=$(bd create "its task" -t task --parent $pe --silent)
 bd update $pe --set-metadata plan_approved_at=$(now) >/dev/null
 ph=$(python3 -c 'import hashlib,os,sys; print(hashlib.sha1(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:12])' "$(git rev-parse --show-toplevel)")
-mkdir -p "$KOUJOU_STATE/loop/$ph"; printf '{"%s": {"marker": "STOP", "arg": "over budget"}}' $pe > "$KOUJOU_STATE/loop/$ph/parked.json"
+PARK="$TESTS_DIR/lib/park.py"; python3 "$PARK" set $pe STOP "over budget"
 check "kj-po8.1: an epic the loop parked (STOP) is parked, with the step underneath" bash -c 'echo "$1" | grep -q "^parked .*STOP over budget.*underneath: wave"' _ "$(nx $pe)"
-printf '{"%s": {"marker": "AWAITING-APPROVAL", "arg": "%s"}}' $pe $pe > "$KOUJOU_STATE/loop/$ph/parked.json"
+python3 "$PARK" set $pe AWAITING-APPROVAL $pe
 check "kj-po8.1: parked for approval and since approved, it is no longer parked" test "$(step $pe)" = wave
-rm "$KOUJOU_STATE/loop/$ph/parked.json"
+python3 "$PARK" clear $pe
+check "a park is a record in beads (label factory:parked, metadata parked), read by koujou next: cleared, the epic is no longer parked" bash -c 'test "$1" = wave && ! python3 "$0" get "$2" >/dev/null' "$PARK" "$(step $pe)" $pe
 
 q0=$(bd create "urgent" -t epic -p 0 --silent); bd create "t" -t task --parent $q0 --silent >/dev/null; bd update $q0 --set-metadata plan_approved_at=$(now) >/dev/null
 qu=$(bd create "not approved" -t epic -p 0 --silent); bd create "t" -t task --parent $qu --silent >/dev/null
@@ -722,7 +728,7 @@ check "kj-po8.2: a marker in the result text is read when there is no structured
 
 for m in AWAITING-APPROVAL BLOCKED STOP; do
   script "$(mark "$m" "why-$m")" "$(mark DONE "$lep")"; runloop
-  check "kj-po8.2: $m parks the epic, notifies and runs no more passes on it" bash -c '[ "$(cat "$0/count")" = 1 ] && python3 -c "import json,sys; p=json.load(open(sys.argv[1]))[sys.argv[2]]; assert p[\"marker\"]==sys.argv[3] and p[\"arg\"]==\"why-\"+sys.argv[3] and p[\"at\"] and p[\"why\"]==sys.argv[3]+\" why-\"+sys.argv[3], p" "$(echo "$2"/loop/*)/parked.json" "$3" "$1" && grep -q "parked.*why-$1" "$2/notifications.log"' "$FC" "$m" "$KOUJOU_STATE" "$lep"
+  check "kj-po8.2: $m parks the epic, notifies and runs no more passes on it" bash -c '[ "$(cat "$0/count")" = 1 ] && python3 -c "import json,sys; p=json.loads(sys.argv[1]); assert p[\"marker\"]==sys.argv[3] and p[\"arg\"]==\"why-\"+sys.argv[3] and p[\"at\"] and p[\"why\"]==sys.argv[3]+\" why-\"+sys.argv[3], p" "$(python3 "$4" get "$3")" "$3" "$1" && grep -q "parked.*why-$1" "$2/notifications.log"' "$FC" "$m" "$KOUJOU_STATE" "$lep" "$PARK"
 done
 "$K" loop status > "$WORK/loop.status" 2>&1
 check "kj-po8.2: status says not running, the epic and step, the last markers and what is parked and why" bash -c 'grep -q "^loop: not running" "$0" && grep -q "^epic: $1" "$0" && grep -q "STOP  why-STOP  -> parked" "$0" && grep -A1 "^parked:" "$0" | grep -q "$1: STOP why-STOP"' "$WORK/loop.status" "$lep"
@@ -730,9 +736,9 @@ check "kj-po8.2: status says not running, the epic and step, the last markers an
 check "kj-po8.2: log prints the loop log, one JSON line per pass" bash -c '[ "$(wc -l < "$0")" -eq 1 ] && python3 -c "import json,sys; [json.loads(l) for l in open(sys.argv[1])]" "$0"' "$WORK/loop.log"
 
 script "not json" ""; runloop
-check "kj-po8.2: a pass with no marker is retried once, then the epic is parked (exit 1), not retried forever" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 1 ] && grep -q "two passes failed" "$(echo "$2"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok -:retry -:parked' "$FC" "$WORK/loop.rc" "$KOUJOU_STATE"
+check "kj-po8.2: a pass with no marker is retried once, then the epic is parked (exit 1), not retried forever" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 1 ] && python3 "$3" get "$4" | grep -q "two passes failed" && '"$(declare -f logok loopd)"'; logok -:retry -:parked' "$FC" "$WORK/loop.rc" "$KOUJOU_STATE" "$PARK" "$lep"
 script "" "$(mark DONE "$lep")"; runloop
-check "kj-po8.2: one failed pass then a good one goes on, nothing parked" bash -c '[ "$(cat "$0/count")" = 2 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok -:retry DONE:done' "$FC" "$KOUJOU_STATE"
+check "kj-po8.2: one failed pass then a good one goes on, nothing parked" bash -c '[ "$(cat "$0/count")" = 2 ] && ! python3 "$2" get "$3" >/dev/null && '"$(declare -f logok loopd)"'; logok -:retry DONE:done' "$FC" "$KOUJOU_STATE" "$PARK" "$lep"
 
 script "" "$(mark DONE "$lep")"; echo 30 > "$FC/1.sleep"; s0=$SECONDS
 KOUJOU_LOOP_PASS_SECONDS=1 runloop; took=$((SECONDS - s0))
@@ -740,11 +746,11 @@ check "kj-po8.2: a pass over its timer is killed with its process group, counted
 
 script '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 rate limit exceeded"}' '{"type":"result","is_error":true,"result":"Claude AI usage limit reached|1700000000"}' "$(mark DONE "$lep")"
 echo 1 > "$FC/1.rc"; runloop --max-passes 1
-check "kj-po8.2: a rate limit or usage cap sleeps and retries, not counted as a pass or a failure" bash -c '[ "$(cat "$0/count")" = 3 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && grep -q "\"counted\": false" "$(echo "$1"/loop/*)/log" && '"$(declare -f logok loopd)"'; logok -:rate-limited -:rate-limited DONE:done' "$FC" "$KOUJOU_STATE"
+check "kj-po8.2: a rate limit or usage cap sleeps and retries, not counted as a pass or a failure" bash -c '[ "$(cat "$0/count")" = 3 ] && ! python3 "$2" get "$3" >/dev/null && grep -q "\"counted\": false" "$(echo "$1"/loop/*)/log" && '"$(declare -f logok loopd)"'; logok -:rate-limited -:rate-limited DONE:done' "$FC" "$KOUJOU_STATE" "$PARK" "$lep"
 
 script "" "" "$(mark DONE "$lep")"; echo 5 > "$FC/1.sleep"; echo 5 > "$FC/2.sleep"
 KOUJOU_LOOP_PASS_SECONDS=1 KOUJOU_LOOP_FAKE_GAP=900 runloop --max-passes 1
-check "kj-po8.2: a timeout the machine slept through (wall clock far ahead of monotonic) is retried, not counted" bash -c '[ "$(cat "$0/count")" = 3 ] && test ! -e "$(echo "$1"/loop/*)/parked.json" && '"$(declare -f logok loopd)"'; logok "-:retry (slept)" "-:retry (slept)" DONE:done' "$FC" "$KOUJOU_STATE"
+check "kj-po8.2: a timeout the machine slept through (wall clock far ahead of monotonic) is retried, not counted" bash -c '[ "$(cat "$0/count")" = 3 ] && ! python3 "$2" get "$3" >/dev/null && '"$(declare -f logok loopd)"'; logok "-:retry (slept)" "-:retry (slept)" DONE:done' "$FC" "$KOUJOU_STATE" "$PARK" "$lep"
 
 script "$(mark CONTINUE a)" "$(mark CONTINUE b)" "$(mark CONTINUE c)" "$(mark CONTINUE d)"; runloop --max-passes 2
 check "kj-po8.2: --max-passes stops the loop after that many passes" bash -c '[ "$(cat "$0/count")" = 2 ] && [ "$(cat "$1")" = 0 ]' "$FC" "$WORK/loop.rc"
@@ -805,6 +811,15 @@ check "a pass is told the step koujou next gave (--step), so it reads that step'
 script "$(mark DONE "$lep")"; runloop; rm -f "$FC/count"
 (sleep 2; touch "$(loopd)/STOP") & KOUJOU_LOOP_DAILY_PASSES=1 KOUJOU_LOOP_PAUSE_SECONDS=1 runloop; wait
 check "kj-po8.2: the daily cap pauses the loop with a notification, running no pass" bash -c '[ "$(cat "$0/count" 2>/dev/null || echo 0)" = 0 ] && grep -q "daily cap reached" "$1/notifications.log"' "$FC" "$KOUJOU_STATE"
+# the daily cap in dollars: what claude said each pass cost today, off unless the owner sets it
+costly() { printf '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":%s,"result":"pass over","structured_output":{"marker":"%s","arg":"%s"}}' "$1" "$2" "$3"; }
+script "$(costly 1.25 CONTINUE "$lep")" "$(costly 1.25 DONE "$lep")"; runloop
+check "with no dollar cap set, cost never pauses the loop; loop status shows what today cost" bash -c '[ "$(cat "$0/count")" = 2 ] && "$1" loop status | grep -q "^today: 2 passes, .* agents, \$2.50$"' "$FC" "$K"
+script "$(costly 1.25 CONTINUE "$lep")" "$(costly 1.25 DONE "$lep")"
+(sleep 6; touch "$(loopd)/STOP") & KOUJOU_LOOP_DAILY_USD=1 KOUJOU_LOOP_PAUSE_SECONDS=1 runloop; wait
+check "KOUJOU_LOOP_DAILY_USD pauses the loop once the day has cost that much: one pass, then a notification, no second pass" bash -c '[ "$(cat "$0/count")" = 1 ] && grep -q "daily cap reached: .*\$1.25 (cap \$1)" "$1/notifications.log"' "$FC" "$KOUJOU_STATE"
+mkdir -p "$KOUJOU_STATE"; printf '{"daily_usd": 2}' > "$KOUJOU_STATE/config.json"
+check "the cap can live in config.json (daily_usd), shown by loop status" bash -c '"$0" loop status | grep -q "^today: .* of \$2$"' "$K"; rm -f "$KOUJOU_STATE/config.json"
 unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_IDLE_HOURS
 
 echo "  the loop waits on a park, and the owner answers with a click (kj-5ch, kj-0x4)"
@@ -822,7 +837,7 @@ osa() { rm -f "$OSA/n" "$OSA/calls" "$OSA/opened"; printf '%s\n' "$@" > "$OSA/re
 bgloop() { rm -f "$WORK/bg.rc"; (PATH="$OSA:$FC/bin:$PATH" timeout 60 "$K" loop start --epic "$1" --foreground > "$WORK/bg.out" 2>&1; echo $? > "$WORK/bg.rc") & }
 until_() { local i; for i in $(seq 300); do eval "$1" && return 0; sleep 0.2; done; return 1; }
 newepic() { local e; e=$(bd create "$1" -t epic --silent); bd update "$e" -s in_progress >/dev/null; bd create "a task of $1" -t task --parent "$e" --silent >/dev/null; echo "$e"; }
-parked_has() { grep -qs "\"$1\"" "$KOUJOU_STATE"/loop/*/parked.json; }
+parked_has() { python3 "$PARK" get "$1" >/dev/null 2>&1; }
 
 ae=$(newepic "an epic whose plan waits"); script "$(mark AWAITING-APPROVAL "$ae")" "$(mark DONE "$ae")"; bgloop "$ae"
 until_ "parked_has $ae"; sleep 2.5; "$K" loop status > "$WORK/ask.status" 2>&1
@@ -835,6 +850,7 @@ check "kj-5ch: approve with no loop running says how to start one" bash -c '"$0"
 a3=$(newepic "a forgotten plan"); script "$(mark AWAITING-APPROVAL "$a3")"; s0=$SECONDS
 PATH="$FC/bin:$PATH" KOUJOU_LOOP_IDLE_HOURS=0.0006 timeout 60 "$K" loop start --epic "$a3" --foreground > "$WORK/idle.out" 2>&1; echo $? > "$WORK/idle.rc"
 check "kj-5ch: a park nobody answers ends the loop after --idle-hours, with a notification" bash -c '[ "$(cat "$0")" = 0 ] && [ "$2" -ge 2 ] && [ "$(cat "$1/count")" = 1 ] && grep -q "stopped waiting.*koujou loop start --epic $3" "$4/notifications.log"' "$WORK/idle.rc" "$FC" "$((SECONDS - s0))" "$a3" "$KOUJOU_STATE"
+python3 "$PARK" clear "$a3"  # the park of the run before is in beads, and outlives the loop state script() wipes
 script "$(mark AWAITING-APPROVAL "$a3")"; bgloop "$a3"; until_ "parked_has $a3"; touch "$(loopd)/STOP"; until_ 'test -e "$WORK/bg.rc"'
 check "kj-5ch: a STOP file ends a loop that waits on a park" bash -c '[ "$(cat "$0")" = 0 ] && [ "$(cat "$1/count")" = 1 ] && grep -q "\"result\": \"stopped\"" "$2"/loop/*/log' "$WORK/bg.rc" "$FC" "$KOUJOU_STATE"
 script "$(mark STOP "over budget")" "$(mark DONE "$lep")"; bgloop "$lep"; until_ "parked_has $lep"; "$K" loop resume "$lep" > "$WORK/resume.out" 2>&1; until_ 'test -e "$WORK/bg.rc"'
@@ -888,14 +904,19 @@ check "kj-0x4: WAIT carries the run's repository (wait.repo), passed to gh as -R
 script "$(mark WAIT "$lep" '{"kind":"ci","id":"55"}')" "$(mark DONE "$lep")"; ghloop
 check "kj-0x4: a run gh cannot watch but has finished (gh run view) goes on to the next pass without backing off" bash -c 'grep -q "run view 55" "$0/args" && [ "$(cat "$1/count")" = 2 ] && ! grep -q "wait failed" "$2"/loop/*/log' "$GH" "$FC" "$KOUJOU_STATE"
 w=$(mark WAIT "$lep" '{"kind":"ci","id":"88"}'); script "$w" "$w" "$w" "$w" "$w" "$w" "$(mark DONE "$lep")"; s0=$SECONDS; ghloop
-check "kj-0x4: a WAIT whose run gh cannot watch backs off and parks after 3 in a row, never a pass per failure" bash -c '[ "$(cat "$0/count")" = 3 ] && [ "$3" -ge 3 ] && [ "$(grep -c "wait failed" "$1"/loop/*/log)" = 3 ] && grep -q "cannot watch ci run 88" "$1"/loop/*/parked.json && grep -q "koujou loop resume" "$1/notifications.log"' "$FC" "$KOUJOU_STATE" "$WORK/gh.rc" "$((SECONDS - s0))"
+check "kj-0x4: a WAIT whose run gh cannot watch backs off and parks after 3 in a row, never a pass per failure" bash -c '[ "$(cat "$0/count")" = 3 ] && [ "$3" -ge 3 ] && [ "$(grep -c "wait failed" "$1"/loop/*/log)" = 3 ] && python3 "$4" get "$5" | grep -q "cannot watch ci run 88" && grep -q "koujou loop resume" "$1/notifications.log"' "$FC" "$KOUJOU_STATE" "$WORK/gh.rc" "$((SECONDS - s0))" "$PARK" "$lep"
 
 # a park whose question was answered elsewhere is dropped: the named bead approved or closed, or the epic closed
 sp=$(newepic "an epic parked on another's plan"); sq=$(newepic "the plan it waited on"); sb=$(newepic "an epic parked on a blocker"); sx=$(bd create "the blocker" -t task --silent)
 bd update "$sq" --set-metadata plan_approved_at=2026-11-29T00:00:00Z >/dev/null; bd close "$sx" -r done >/dev/null
-"$K" loop status >/dev/null 2>&1; printf '{"%s": {"marker": "AWAITING-APPROVAL", "arg": "%s", "why": "AWAITING-APPROVAL %s"}, "%s": {"marker": "BLOCKED", "arg": "%s", "why": "BLOCKED %s"}, "%s": {"marker": "STOP", "arg": "over budget", "why": "STOP over budget"}}' "$sp" "$sq" "$sq" "$sb" "$sx" "$sx" "$lep" > "$(loopd)/parked.json"
+python3 "$PARK" set "$sp" AWAITING-APPROVAL "$sq"; python3 "$PARK" set "$sb" BLOCKED "$sx"; python3 "$PARK" set "$lep" STOP "over budget"
 "$K" loop status > "$WORK/stale.status" 2>&1
-check "kj-5ch: a park whose named bead was approved or closed is dropped; loop status no longer shows it" bash -c 'grep -A3 "^parked:" "$0" | grep -q "$3: STOP" && ! grep -q "$1:" "$0" && ! grep -q "$2:" "$0" && ! grep -q "$1" "$4/parked.json"' "$WORK/stale.status" "$sp" "$sb" "$lep" "$(loopd)"
+check "kj-5ch: a park whose named bead was approved or closed is dropped; loop status no longer shows it" bash -c 'grep -A3 "^parked:" "$0" | grep -q "$3: STOP" && ! grep -q "$1:" "$0" && ! grep -q "$2:" "$0" && ! python3 "$4" get "$1" >/dev/null && ! python3 "$4" get "$2" >/dev/null' "$WORK/stale.status" "$sp" "$sb" "$lep" "$PARK"
+# parks once lived in the loop's own parked.json: the first loop command moves them onto their beads
+python3 "$PARK" clear "$lep"; printf '{"%s": {"marker": "STOP", "arg": "old", "why": "STOP old", "since": "2026-11-28T00:00:00Z"}}' "$lep" > "$(loopd)/parked.json"
+"$K" loop status > "$WORK/migrated.status" 2>&1
+check "a parked.json left by an older loop is moved into beads once, and the file set aside" bash -c 'python3 "$0" get "$1" | grep -q "\"why\": \"STOP old\"" && test ! -e "$2/parked.json" && test -e "$2/parked.json.migrated" && grep -q "$1: STOP old (since 2026-11-28T00:00:00Z)" "$3"' "$PARK" "$lep" "$(loopd)" "$WORK/migrated.status"
+python3 "$PARK" clear "$lep"
 unset KOUJOU_STATE KOUJOU_CLAUDE KOUJOU_LOOP_RETRY_SLEEP KOUJOU_LOOP_RATE_SLEEP KOUJOU_LOOP_NO_AWAKE KOUJOU_LOOP_POLL_SECONDS
 
 

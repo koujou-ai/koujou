@@ -6,7 +6,6 @@ koujou accept --red <task-id> --base <ref>
 Prove the task's tests fail without its change: in the current worktree (clean), take the code back to <ref> while
 keeping the branch's test files, run the acceptance command, then restore the branch. It must FAIL; a pass means the
 tests do not test the change. This replaces the hollow-test check a per-task reviewer used to make."""
-import json
 import re
 import subprocess
 import sys
@@ -16,11 +15,7 @@ import time
 EMPTY = re.compile(r"^# tests 0\s*$|no tests ran|No tests found|no test files|no tests to run|^Tests:\s+0 total", re.M | re.I)
 
 
-def bd(*a):
-    out = subprocess.run(["bd", *a, "--json", "--readonly"], capture_output=True, text=True)
-    if out.returncode != 0:
-        sys.exit(out.stderr.strip() or "bd failed")
-    return json.loads(out.stdout or "[]")
+from koujou_lib import bd  # noqa: E402
 
 
 TESTISH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|[._-](test|spec)\.[a-z0-9]+$|_test\.[a-z]+$|(^|/)test_[^/]+$", re.I)

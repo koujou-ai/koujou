@@ -12,15 +12,14 @@ runs one pass under a wall-clock timer that kills its process group, and acts on
 (skills/factory-run/marker.schema.json). A failed pass is classified first: a usage cap, overload or rate limit sleeps
 and retries uncounted, a timeout the machine slept through retries uncounted, anything else retries once and then parks
 that epic (never the whole loop). --factory <dir> (or KOUJOU_FACTORY) points each pass at another koujou checkout's
-skills, workers and CLI instead of the installed ones in ~/.claude (a test of a factory change). State: ${KOUJOU_STATE:-~/.koujou}/loop/<project-hash>/ (lock, STOP, log, parked.json).
+skills, workers and CLI instead of the installed ones in ~/.claude (a test of a factory change). A park is kept in beads (label factory:parked and metadata `parked` on the epic or run record), where koujou next, koujou status and the board read it. This machine's own state: ${KOUJOU_STATE:-~/.koujou}/loop/<project-hash>/ (lock, STOP, log, passes).
 
 Test hooks (env): KOUJOU_CLAUDE (the claude command), KOUJOU_NEXT (the `koujou next` command), KOUJOU_LOOP_PASS_SECONDS
 (the pass timer), KOUJOU_LOOP_RATE_SLEEP, KOUJOU_LOOP_RETRY_SLEEP, KOUJOU_LOOP_PAUSE_SECONDS (sleeps), KOUJOU_LOOP_FAKE_GAP
 (seconds the wall clock runs ahead of the monotonic one during a pass, as if the machine slept), KOUJOU_LOOP_SLEEP_GAP,
-KOUJOU_LOOP_DAILY_PASSES, KOUJOU_LOOP_DAILY_AGENTS (the daily caps), KOUJOU_LOOP_NO_AWAKE, KOUJOU_ASK_SECONDS (how long
+KOUJOU_LOOP_DAILY_PASSES, KOUJOU_LOOP_DAILY_AGENTS, KOUJOU_LOOP_DAILY_USD (the daily caps; dollars are off unless set here or as daily_usd in config.json), KOUJOU_LOOP_NO_AWAKE, KOUJOU_ASK_SECONDS (how long
 a dialog stays up before it counts as Later)."""
 import hashlib
-import importlib.util
 import json
 import os
 import pathlib
@@ -40,7 +39,9 @@ MARKERS = ("CONTINUE", "WAIT", "AWAITING-APPROVAL", "BLOCKED", "DONE", "STOP")
 PARKING = ("AWAITING-APPROVAL", "BLOCKED", "STOP")
 # Text a usage cap, an overload or a rate limit leaves in claude's output: sleep and retry, not a failure.
 LIMITED = re.compile(r"usage limit|rate[ _-]?limit|overloaded|too many requests|\b429\b|\b529\b|quota", re.I)
-FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+import koujou_lib as lib  # noqa: E402
+from koujou_lib import FMT, now, stamp  # noqa: E402,F401
 
 
 def env_f(name, default):
@@ -48,14 +49,6 @@ def env_f(name, default):
         return float(os.environ.get(name, default))
     except ValueError:
         return float(default)
-
-
-def now():
-    return datetime.now(timezone.utc)
-
-
-def stamp(t=None):
-    return (t or now()).strftime(FMT)
 
 
 def project():
@@ -69,16 +62,11 @@ def bypass(args=()):
     default is dontAsk with the project's allow-list, which needs a trusted workspace; bypass needs neither."""
     if "--bypass" in args or os.environ.get("KOUJOU_PERMISSIONS") == "bypass":
         return True
-    root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
-    try:
-        return json.loads((root / "config.json").read_text()).get("permissions") == "bypass"
-    except (OSError, ValueError, AttributeError):
-        return False
+    return lib.config().get("permissions") == "bypass"
 
 
 def state_dir():
-    root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
-    d = root / "loop" / hashlib.sha1(str(project()).encode()).hexdigest()[:12]
+    d = lib.state_root() / "loop" / hashlib.sha1(str(project()).encode()).hexdigest()[:12]
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -107,14 +95,6 @@ def alive(pid):
         return True
 
 
-def has_command(sub):
-    """Does bin/koujou implement `koujou <sub>`? (Sibling tasks add next, notify and allowlist.)"""
-    try:
-        return re.search(rf"^  {re.escape(sub)}\)", KOUJOU.read_text(), re.M) is not None
-    except OSError:
-        return False
-
-
 def koujou(*a, **kw):
     return subprocess.run([str(KOUJOU), *a], capture_output=True, text=True, stdin=subprocess.DEVNULL, **kw)
 
@@ -131,6 +111,7 @@ class Loop:
         self.passes, self.failures, self.proc, self.awake = 0, {}, None, False
         self.idle_since, self.idle_said, self.can_wait, self.want_awake = None, None, False, False
         self.run_repos, self.wait_fails = {}, {}
+        self._issues, self.mem = None, {}  # this cycle's read of the tracker; parks beads could not take
 
     # --- lock, STOP, state -------------------------------------------------------------------------------------------
     def lock(self):
@@ -166,14 +147,26 @@ class Loop:
         s.update(kv, pid=os.getpid(), updated=stamp())
         write_json(self.d / "state.json", s)
 
+    def issues(self, fresh=False):
+        """The tracker, read once a cycle (one bd export): parks, the daily agent count and what a park waits on all
+        come from it. {} without bd, or when the read fails."""
+        if fresh or self._issues is None:
+            self._issues = lib.export(strict=False) if shutil.which("bd") else {}
+        return self._issues
+
     def parked(self):
-        return read_json(self.d / "parked.json", {})
+        """{epic: {marker, arg, at, why}}: the parks beads hold (label factory:parked on the run's holder), and any this
+        loop could not write there (no tracker, or the epic is not a bead), which last only as long as it does."""
+        return {**lib.parks(self.issues()), **self.mem}
 
     def park(self, epic, why, kind, arg=""):
-        p = self.parked()
-        # marker, arg, at: the shape koujou next reads to say an epic is parked (kj-po8.1)
-        p[epic] = {"marker": kind, "arg": arg, "at": stamp(), "why": why, "kind": kind, "since": stamp()}
-        write_json(self.d / "parked.json", p)
+        entry = {"marker": kind, "arg": arg, "at": stamp(), "why": why}
+        holder = lib.park_holder(self.issues(fresh=True), epic)
+        done = lib.park_write(holder["id"], entry) if holder else None
+        if done is None or done.returncode != 0:
+            self.mem[epic] = entry
+            say(f"{epic}: the park is kept by this loop only (beads did not take it" + (f": {done.stderr.strip()[:120]}" if done else "") + ")")
+        self.issues(fresh=True)
         answers = [" ".join(["koujou", *a["cmd"]]) for a in asks_for(epic, self)] or [f"koujou loop resume {epic}"]
         msg = f"{why}. Answer: {'; '.join(answers)}"
         if dialogs() and kind != "STOP":
@@ -184,26 +177,26 @@ class Loop:
             self.notify(f"koujou loop: {epic} parked", msg)
 
     def prune(self):
-        """Drop a park whose question is answered though koujou next cannot see it: the epic is closed, or the bead the
-        marker named (another epic's plan, a blocker) is approved or closed. Orbitary kept "AWAITING-APPROVAL orb-eqcf"
-        parked long after orb-eqcf was approved, built and shipped."""
-        p = self.parked()
-        for epic, v in list(p.items()):
-            mk, arg = str(v.get("marker") or v.get("kind") or "").upper(), str(v.get("arg") or "")
-            if bead(epic).get("status") == "closed":
-                p.pop(epic)
-                continue
-            if mk in ("AWAITING-APPROVAL", "BLOCKED") and arg and arg != epic and re.fullmatch(r"[\w.-]+", arg):
-                b = bead(arg)
-                if b.get("status") == "closed" or (mk == "AWAITING-APPROVAL" and (b.get("metadata") or {}).get("plan_approved_at")):
-                    p.pop(epic)
-        if p != self.parked():
-            write_json(self.d / "parked.json", p)
+        """Drop a park whose question is answered though koujou next cannot see it: the bead the marker named (another
+        epic's plan, a blocker) is approved or closed. Orbitary kept "AWAITING-APPROVAL orb-eqcf" parked long after
+        orb-eqcf was approved, built and shipped. (A park on a closed epic is no park: lib.parks leaves it out.)"""
+        issues = self.issues()
+        for epic, v in list(self.parked().items()):
+            mk, arg = str(v.get("marker") or "").upper(), str(v.get("arg") or "")
+            if mk in ("AWAITING-APPROVAL", "BLOCKED") and arg and arg != epic:
+                b = issues.get(arg)
+                if b and (b.get("status") == "closed" or (mk == "AWAITING-APPROVAL" and lib.meta(b).get("plan_approved_at"))):
+                    self.unpark(epic)
 
     def unpark(self, epic):
-        p = self.parked()
-        if p.pop(epic, None) is not None:
-            write_json(self.d / "parked.json", p)
+        was = self.parked().get(epic)
+        if was is None:
+            return None
+        self.mem.pop(epic, None)
+        if was.get("bead"):
+            lib.park_clear(was["bead"])
+            self.issues(fresh=True)
+        return was
 
     def log(self, **kv):
         with open(self.d / "log", "a") as f:
@@ -211,12 +204,7 @@ class Loop:
 
     def notify(self, title, msg, desktop=True):
         say(f"notify: {title}: {msg}")
-        if has_command("notify"):
-            koujou("notify", title, msg, env=None if desktop else {**os.environ, "KOUJOU_NOTIFY": "log"})
-            return
-        root = pathlib.Path(os.environ.get("KOUJOU_STATE") or pathlib.Path.home() / ".koujou")
-        with open(root / "notifications.log", "a") as f:
-            f.write(json.dumps({"time": stamp(), "title": title, "message": msg}) + "\n")
+        koujou("notify", title, msg, env=None if desktop else {**os.environ, "KOUJOU_NOTIFY": "log"})
 
     def sleep(self, secs, why, quiet=False):
         """Sleep without the model, waking for STOP every second."""
@@ -236,9 +224,7 @@ class Loop:
             if rec and not alive(rec.get("pid")):
                 (self.d / "pass.json").unlink(missing_ok=True)
             return 0
-        spec = importlib.util.spec_from_file_location("spawned", HERE / "koujou-spawned.py")
-        sp = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sp)
+        sp = lib.load("spawned")
         since = sp._t(rec.get("started")) or now()
         epic, ended = rec.get("epic"), 0
 
@@ -269,9 +255,7 @@ class Loop:
         so the record never shows a finished builder as live (second real run: one stayed through a whole pass)."""
         if not epic or not shutil.which("bd"):
             return
-        spec = importlib.util.spec_from_file_location("spawned", HERE / "koujou-spawned.py")
-        sp = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sp)
+        sp = lib.load("spawned")
         r = subprocess.run(["bd", "list", "--parent", epic, "--all", "--limit", "0", "--json", "--readonly"], capture_output=True, text=True)
         try:
             issues = json.loads(r.stdout or "[]") if r.returncode == 0 else []
@@ -287,7 +271,7 @@ class Loop:
     def next_cmd(self):
         if os.environ.get("KOUJOU_NEXT"):
             return shlex.split(os.environ["KOUJOU_NEXT"])
-        return [str(KOUJOU), "next"] if has_command("next") else None
+        return [str(KOUJOU), "next"]
 
     def ask_next(self, *a):
         cmd = self.next_cmd()
@@ -301,6 +285,7 @@ class Loop:
 
     def pick(self):
         """(epic, step) to run a pass on, or (None, why) when there is nothing to do."""
+        self.issues(fresh=True)  # the cycle's one read of the tracker
         self.prune()
         parked = self.parked()
         if self.queue:
@@ -313,20 +298,20 @@ class Loop:
                 if not eid or step in ("done", "awaiting-approval", "blocked", "parked"):
                     continue
                 p = parked.get(eid)
-                if p and p.get("kind") not in ("AWAITING-APPROVAL", "BLOCKED"):
+                if p and p.get("marker") not in ("AWAITING-APPROVAL", "BLOCKED"):
                     continue  # parked by STOP or by failing twice: the owner restarts it with --epic
                 self.unpark(eid)  # an approval or a blocker parked it, and koujou next says it can go on
                 return eid, e
-            self.can_wait = any(v.get("kind") in PARKING for v in self.parked().values())
+            self.can_wait = any(v.get("marker") in PARKING for v in self.parked().values())
             return None, "nothing approved is left to run" + (" (waiting on a parked epic)" if self.can_wait else "")
         n = self.ask_next(self.epic)
         self.can_wait = False
         if n and n.get("step") == "done":
             return None, f"{self.epic} is done"
         p = parked.get(self.epic)
-        if p and (p.get("kind") not in ("AWAITING-APPROVAL", "BLOCKED") or not n
+        if p and (p.get("marker") not in ("AWAITING-APPROVAL", "BLOCKED") or not n
                   or n.get("step") in ("awaiting-approval", "blocked", "parked")):
-            self.can_wait = p.get("kind") in PARKING  # a STOP waits for koujou loop resume; two failed passes do not wait
+            self.can_wait = p.get("marker") in PARKING  # a STOP waits for koujou loop resume; two failed passes do not wait
             return None, f"{self.epic} is parked: {p.get('why')}"
         self.unpark(self.epic)
         return self.epic, n or {"epic": self.epic, "step": "unknown (no koujou next)"}
@@ -513,36 +498,37 @@ class Loop:
 
     # --- daily caps --------------------------------------------------------------------------------------------------
     def today_counts(self):
-        day, passes = stamp()[:10], 0
+        """(passes, agents, dollars) today: passes and what claude said each cost from the loop's log (a retried or
+        rate-limited pass costs too), agents started from the tracker's agent logs."""
+        day, passes, usd = stamp()[:10], 0, 0.0
         try:
             for line in (self.d / "log").read_text().splitlines():
                 e = json.loads(line)
-                passes += e.get("time", "")[:10] == day and e.get("counted", True)
-        except (OSError, ValueError):
+                if e.get("time", "")[:10] != day:
+                    continue
+                passes += bool(e.get("counted", True))
+                usd += float(e.get("cost_usd") or 0)
+        except (OSError, ValueError, TypeError):
             pass
         agents = 0
-        if shutil.which("bd"):
-            r = subprocess.run(["bd", "list", "--all", "--limit", "0", "--json", "--readonly"], capture_output=True, text=True)
+        for d in self.issues().values():
+            meta = lib.meta(d)
+            log = meta.get("agent_log")
             try:
-                for d in json.loads(r.stdout or "[]") if r.returncode == 0 else []:
-                    meta = d.get("metadata") or {}
-                    log = meta.get("agent_log")
-                    try:
-                        log = json.loads(log) if isinstance(log, str) else (log or [])
-                    except ValueError:
-                        log = []
-                    starts = [e.get("start", "") for e in log if isinstance(e, dict)]
-                    starts += [p.partition("@")[2] for p in str(meta.get("agent_live") or "").split(",") if "@" in p]
-                    agents += sum(s[:10] == day for s in starts)
+                log = json.loads(log) if isinstance(log, str) else (log or [])
             except ValueError:
-                pass
-        return passes, agents
+                log = []
+            starts = [e.get("start", "") for e in log if isinstance(e, dict)]
+            starts += [p.partition("@")[2] for p in str(meta.get("agent_live") or "").split(",") if "@" in p]
+            agents += sum(str(s)[:10] == day for s in starts)
+        return passes, agents, round(usd, 2)
 
     def capped(self):
-        passes, agents = self.today_counts()
-        cp, ca = env_f("KOUJOU_LOOP_DAILY_PASSES", 40), env_f("KOUJOU_LOOP_DAILY_AGENTS", 80)
-        if passes >= cp or agents >= ca:
-            return f"daily cap reached: {passes} passes (cap {int(cp)}), {agents} agents (cap {int(ca)}) today"
+        passes, agents, usd = self.today_counts()
+        cp, ca, cu = env_f("KOUJOU_LOOP_DAILY_PASSES", 40), env_f("KOUJOU_LOOP_DAILY_AGENTS", 80), daily_usd()
+        if passes >= cp or agents >= ca or (cu and usd >= cu):
+            return (f"daily cap reached: {passes} passes (cap {int(cp)}), {agents} agents (cap {int(ca)})"
+                    + (f", ${usd:.2f} (cap ${cu:g})" if cu else "") + " today")
         return None
 
     # --- the cycle ---------------------------------------------------------------------------------------------------
@@ -556,7 +542,7 @@ class Loop:
                 say("permissions: bypass (--dangerously-skip-permissions); the allow-list and trust are not checked")
             self.want_awake = not os.environ.get("KOUJOU_LOOP_NO_AWAKE")
             self.keep_awake(True)
-            if not self.bypass and has_command("allowlist"):
+            if not self.bypass:
                 chk = koujou("allowlist", "check")
                 if chk.returncode != 0:
                     why = (chk.stdout + chk.stderr).strip() or "the allow-list is not valid"
@@ -694,6 +680,15 @@ class Loop:
                     return 0
 
 
+def daily_usd():
+    """The owner's cap on what a day of passes may cost, in dollars: KOUJOU_LOOP_DAILY_USD, or {"daily_usd": n} in
+    ${KOUJOU_STATE:-~/.koujou}/config.json. 0 (the default) is no cap: only the owner knows what a day is worth."""
+    try:
+        return max(0.0, float(os.environ.get("KOUJOU_LOOP_DAILY_USD") or lib.config().get("daily_usd") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def lock_pid(d):
     """The pid in a loop's lock file, as a string, or "" when there is none."""
     try:
@@ -712,12 +707,7 @@ def worktree_root():
     pass writes there (the epic worktree, every builder's), and dontAsk denies it: the allow-list's Edit(/../...) never
     matched and Edit(/**) in a project file means the project only, which blocked the first real passes. Allowed by an
     absolute rule, Edit(//<root>/**), given on the command line."""
-    top, raw = project(), "../.factory-worktrees/<repo-name>"
-    try:
-        m = re.search(r"Worktree root:\s*`([^`]+)`", (top / "FACTORY.md").read_text())
-        raw = m.group(1) if m else raw
-    except OSError:
-        pass
+    top, raw = project(), lib.profile_worktree_root()
     root = (top / os.path.expanduser(raw.replace("<repo-name>", top.name))).resolve()
     root.mkdir(parents=True, exist_ok=True)
     return str(root)
@@ -897,8 +887,7 @@ def resume(args):
         sys.exit("usage: koujou loop resume <epic>")
     d = state_dir()
     loop = Loop(d)
-    was = loop.parked().get(args[0])
-    loop.unpark(args[0])
+    was = loop.unpark(args[0])
     print(f"{args[0]}: " + (f"no longer parked (was: {was.get('why')})" if was else "was not parked"))
     pid = running_pid(d)
     print(f"the loop (pid {pid}) picks it up within a minute" if pid else f"no loop is running: koujou loop start --epic {args[0]}")
@@ -949,7 +938,8 @@ def start(args):
 
 def status(_):
     d = state_dir()
-    Loop(d).prune()  # a park whose question is answered is not shown (nor read by koujou next) any more
+    loop = Loop(d)
+    loop.prune()  # a park whose question is answered is not shown (nor read by koujou next) any more
     pid = lock_pid(d)
     s = read_json(d / "state.json", {})
     if pid and alive(pid):
@@ -974,10 +964,13 @@ def status(_):
     print("last passes:" + ("" if lines else " none"))
     for e in lines:
         print(f"  {e.get('time')}  {e.get('epic') or '-'}  {e.get('marker') or '-'}  {e.get('arg') or ''}  -> {e.get('result')}")
-    p = read_json(d / "parked.json", {})
+    passes, agents, usd = loop.today_counts()
+    cap = daily_usd()
+    print(f"today: {passes} passes, {agents} agents, ${usd:.2f}" + (f" of ${cap:g}" if cap else ""))
+    p = loop.parked()
     print("parked:" + ("" if p else " none"))
     for k, v in p.items():
-        print(f"  {k}: {v.get('why')} (since {v.get('since')})")
+        print(f"  {k}: {v.get('why')} (since {v.get('at')})")
     print("STOP requested" if (d / "STOP").exists() else "", end="\n" if (d / "STOP").exists() else "")
     return 0
 
@@ -1009,10 +1002,26 @@ def show_log(args):
     return 0
 
 
+def migrate(d):
+    """Parks once lived in the loop's own parked.json; move what is there onto the beads it names, once."""
+    f = d / "parked.json"
+    old = read_json(f, {})
+    if not f.exists():
+        return
+    issues = lib.export(strict=False) if shutil.which("bd") and old else {}
+    for epic, v in old.items():
+        holder, v = lib.park_holder(issues, epic), v if isinstance(v, dict) else {}
+        if holder and holder.get("status") != "closed":
+            lib.park_write(holder["id"], {"marker": v.get("marker") or v.get("kind") or "STOP", "arg": v.get("arg") or "",
+                                          "at": v.get("at") or v.get("since") or stamp(), "why": v.get("why") or ""})
+    f.replace(d / "parked.json.migrated")
+
+
 def main(args):
     cmds = {"start": start, "status": status, "stop": stop, "log": show_log, "ask": ask, "resume": resume, "running": running}
     if not args or args[0] not in cmds:
         sys.exit(__doc__.splitlines()[0].replace("koujou loop ", "usage: koujou loop ", 1))
+    migrate(state_dir())
     return cmds[args[0]](args[1:])
 
 
