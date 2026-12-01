@@ -543,9 +543,16 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   if [[ -n "$held" ]]; then say "$hold_msg"; return 0; fi
   # Checks, where the repository has any: a red one stops the ship. Just after the pull request opens its checks may
   # not be registered yet, so a branch that has workflows waits for them to appear before taking "none" for an answer.
-  local poll="${KOUJOU_SHIP_POLL:-5}" waited=0 limit="${KOUJOU_SHIP_CHECKS_WAIT:-90}"
+  # A branch whose workflows run on pull requests must show a check before it merges: an empty list after the wait is
+  # a check that has not registered yet, not a repository without checks (kj-750: a pull request merged while its one
+  # check was still queued). Other workflows (a deploy on push) get the short wait, and none is taken as none.
+  local poll="${KOUJOU_SHIP_POLL:-5}" waited=0 limit="${KOUJOU_SHIP_CHECKS_WAIT:-90}" owed=0
+  if git grep -q 'pull_request' "$sha" -- .github/workflows 2>/dev/null; then owed=1; limit="${KOUJOU_SHIP_CHECKS_WAIT:-600}"; fi
   if git cat-file -e "$sha:.github/workflows" 2>/dev/null; then
-    until gh pr checks "$url" 2>/dev/null | grep -q . || (( waited >= limit )); do sleep "$poll"; waited=$((waited + poll)); done
+    until gh pr checks "$url" 2>/dev/null | grep -q . || (( waited >= limit )); do sleep "$poll"; waited=$((waited + (poll > 0 ? poll : 1))); done
+  fi
+  if [[ $owed == 1 ]] && ! gh pr checks "$url" 2>/dev/null | grep -q .; then
+    say "no check appeared in ${limit}s though the branch has a workflow that runs on pull requests: not merged ($url). Run koujou ship again, or merge it once its checks pass"; exit 1
   fi
   if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch >/dev/null || { say "checks failed: not merged ($url)"; exit 1; }; say "checks passed at ${sha:0:12}"; fi
   # Only the commit the checks passed on is merged: if the branch moved since, the merge is refused.

@@ -2,6 +2,13 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-11-30 — a pull request is not merged before its check has appeared; CI runs once (kj-750)
+
+- **Changed:** `koujou ship` takes an empty check list as "no checks" only when no workflow on the branch runs on pull requests. Where one does, it waits for a check to appear (`KOUJOU_SHIP_CHECKS_WAIT`, now 600 s there) and stops with the pull request open when none has. `.github/workflows/test.yml` runs on pull requests only: the run on `main` after each merge tested the same tree again.
+- **Why:** PR 12 was merged by `koujou ship` while its one check was still queued. The check took longer than 90 s to register, the list was empty, and the repository does not require the check, so the merge went through; the run on `main` was the only result that change ever had. With the gate holding, the second run is a duplicate.
+- **Tests:** two CLI checks named `kj-750`, with a stand-in `gh` that lists no check, and one that lists it on the third ask.
+- **Expected effect:** no pull request in a repository with pull-request workflows is merged by `koujou ship` without a `checks passed` line; each merge costs one CI run, not two.
+
 ## 2026-11-30 — the factory measures what it claims: a by-hand baseline, tokens, escaped defects, a retro scenario (kj-5xx, kj-2c4)
 
 - **Why:** a review of the workspace against its aim (faster than by hand, without giving up quality). Three retros carried a by-hand comparison and every hand figure was the factory's own estimate; the budget counted agents and hours but no tokens; nothing counted bugs found after a merge, so the lean cuts were proven on speed only; and `factory-retro`, the improvement loop itself, had no scenario.
