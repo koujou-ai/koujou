@@ -125,7 +125,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="246" y="326" class="c">claude -p "/factory-run</text>
     <text x="246" y="342" class="c">  &lt;epic&gt; --headless --step …"</text>
     <text x="246" y="366" class="s">the orchestrator does one step:</text>
-    <text x="246" y="384" class="s">spawns agents, koujou accept,</text>
+    <text x="246" y="384" class="s">spawns agents, koujou land,</text>
     <text x="246" y="402" class="s">gates, ship; ends on a marker</text>
     <text x="246" y="428" class="c">dontAsk · allow-list · schema</text>
 
@@ -205,7 +205,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
       <tbody>
         <tr><td class="m">direct</td><td>Edits, runs the gate scoped to the diff, <code>koujou ship</code>. No plan, no agents.</td><td class="m">DONE</td></tr>
         <tr><td class="m">awaiting-approval</td><td>Writes requirements, design, plan and tasks. <span class="tag o">owner</span></td><td class="m">AWAITING-APPROVAL</td></tr>
-        <tr><td class="m">wave</td><td>Builders on every ready task in parallel; each landing: accept, <code>--red</code>, fast gate.</td><td class="m">CONTINUE</td></tr>
+        <tr><td class="m">wave</td><td>Builders on every ready task in parallel, each to a branch ready to land; <code>koujou land</code> lands them by code: rebase, accept, <code>--red</code>, fast gate, merge.</td><td class="m">CONTINUE</td></tr>
         <tr><td class="m">epic-review</td><td>One reviewer on the assembled branch; fixes routed to the lane's builder.</td><td class="m">CONTINUE</td></tr>
         <tr><td class="m">validate</td><td>Full gate once; the validator uses the real product.</td><td class="m">CONTINUE</td></tr>
         <tr><td class="m">fix</td><td>Fix-now bugs, while <code>koujou converge</code> says it converges.</td><td class="m">CONTINUE / STOP</td></tr>
@@ -243,6 +243,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <div class="st">
       <div><h3>Live</h3><p>Driver, markers, <code>koujou next</code>, Direct step, fast gate, quick test filters, trust check (PR #4, #8).</p></div>
       <div class="p"><h3>Live since PR #9</h3><p>Waits on a park instead of exiting, dialogs, <code>koujou ask</code>, WAIT in the run's own repo with back-off, answered parks dropped, the owner's bypass setting.</p></div>
+      <div class="p"><h3>Live since PR #18</h3><p>A builder owns its lane to ready-to-land; <code>koujou land</code> reruns its checks and merges it, with no model in between.</p></div>
       <div><h3>Not built</h3><p>Idle work between epics, board actions, sleep-free <code>koujou times</code>.</p></div>
     </div>
   </div>

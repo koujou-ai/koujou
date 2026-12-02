@@ -165,6 +165,18 @@ def profile_base(*tops, default="main"):
     return m.group(1) if m else default
 
 
+def profile_command(row, text=None):
+    """The command in a row of the profile's Commands table (`| Fast gate | \\`npm run lint\\` |`), as `koujou ship`
+    reads it: the first `code` that has a space, else the first `code`. None for a missing row, a cell that starts
+    with "none", or a template placeholder nobody filled in (`<optional: …>`)."""
+    m = re.search(rf"^\| {re.escape(row)} \|([^\n]*)", profile_text() if text is None else text, re.M)
+    if not m or re.match(r"\s*none\b", m.group(1), re.I):
+        return None
+    codes = re.findall(r"`([^`]+)`", m.group(1))
+    cmd = next((c for c in codes if " " in c), codes[0] if codes else None)
+    return None if not cmd or cmd.startswith("<") else cmd
+
+
 def profile_worktree_root(default="../.factory-worktrees/<repo-name>"):
     m = re.search(r"Worktree root:\s*`([^`]+)`", profile_text())
     return m.group(1) if m else default

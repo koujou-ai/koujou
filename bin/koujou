@@ -4,6 +4,7 @@
 #   koujou doctor      check the installation and the current project (warns where FACTORY.md has gone stale)
 #   koujou accept <task-id>... | --parent <epic-id> | --label <label>   run tasks' acceptance tests
 #   koujou accept --red <task-id> --base <ref>   prove the task's tests fail without its change
+#   koujou land [-C <epic worktree>] <task-id>...   in the epic worktree: rebase each finished task branch, re-run its checks (accept, --red, the Fast gate), merge it, stamp it, tell the siblings; a branch that fails is returned, not merged
 #   koujou times <epic-id> | --label <label>   where a run's time went, read from beads
 #   koujou ready <epic-id> | --label <label>   tasks that can start now (landed tasks awaiting merge count as done)
 #   koujou board start|stop|install|tui|add <path>   the live kanban (koujou-ui, a separate package)
@@ -212,6 +213,12 @@ cmd_accept() { # run tasks' acceptance commands (beads metadata `accept`) in the
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
   command -v python3 >/dev/null 2>&1 || { say "koujou accept needs python3."; exit 1; }
   python3 "$SRC/bin/koujou-accept.py" "$@"
+}
+
+cmd_land() { # land finished task branches on the epic branch: rebase, checks, merge, stamps (exit 1 = some were returned)
+  command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
+  command -v python3 >/dev/null 2>&1 || { say "koujou land needs python3."; exit 1; }
+  python3 "$SRC/bin/koujou-land.py" "$@"
 }
 
 cmd_converge() { # may the validate-and-fix loop go on? (exit 1 = stop)
@@ -719,13 +726,14 @@ cmd_doctor() {
 }
 
 case "${1:-}" in   # every command that reads or writes beads looks for the tracker first
-  times|accept|wait|clean|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp) find_tracker;;
+  times|accept|land|wait|clean|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp) find_tracker;;
 esac
 case "${1:-}" in
   init) shift; cmd_init "$@";;
   doctor) cmd_doctor;;
   times) shift; cmd_times "$@";;
   accept) shift; cmd_accept "$@";;
+  land) shift; cmd_land "$@";;
   wait) shift; cmd_wait "$@";;
   clean) shift; cmd_clean "$@";;
   awake) shift; cmd_awake "$@";;

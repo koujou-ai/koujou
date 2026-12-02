@@ -1,6 +1,6 @@
 ---
 name: factory-run
-description: Factory stage 4 — the delivery loop. Orchestrates a few builder agents in parallel git worktrees to build an epic's tasks inside a budget of agents and time, with the orchestrator checking each landing, one independent review of the assembled branch, a merge queue, black-box validation, bug triage and a fix loop that stops when it is not converging, then hands over to factory-ship. Use when an epic (or single bead) is planned in beads and the user wants it built and shipped.
+description: Factory stage 4 — the delivery loop. Orchestrates a few builder agents in parallel git worktrees to build an epic's tasks inside a budget of agents and time, each builder taking its own task to ready-to-land and `koujou land` landing it by code, one independent review of the assembled branch, black-box validation, bug triage and a fix loop that stops when it is not converging, then hands over to factory-ship. Use when an epic (or single bead) is planned in beads and the user wants it built and shipped.
 ---
 
 # Factory: delivery loop
@@ -9,7 +9,7 @@ You are the orchestrator. You do not write product code beyond the few-line fixe
 
 ```
         ┌───────────────────────────── per wave of ready tasks ───────────────────────────────┐
-epic ──►│ claim → worktree → BUILD (≤3 parallel) → CHECK (accept + gate + diff) → merge queue → close │──► more ready? ─┐
+epic ──►│ claim → worktree → BUILD (≤3 parallel, each to ready-to-land) → LAND (koujou land) → close       │──► more ready? ─┐
         └───────────▲───────────────────────┬────────────────────────────────────────────────────┘                 │
                     └── fail, attempts < max ┘   (tasks labelled security/review: an independent reviewer too)     │
    ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -27,7 +27,7 @@ The factory exists to save the user time: take the requirements once, then build
 
 <!-- protected: reviewer, budgets -->
 - **At most `max_parallel_builders` builders (default 3)**, each holding a coherent slice; the plan makes fewer, larger tasks.
-- **The orchestrator checks each task, not a reviewer.** When a builder reports `done`, you run `koujou accept <task>` and the gate in its worktree yourself and read the diff against the criteria. That is the check that closes the task. Spawn a per-task `factory-reviewer` only when the task is labelled `security` or `review`, or when the diff leaves you in real doubt (it changes behaviour the criteria do not pin, or the tests look hollow). Its first review may be folded into the epic review (step 1h) instead, landing on your own check, when the task lands last, or when no task still building depends on it or touches its files and its criteria name the entry points it must hold through; at most one folded security first review per epic review, so its lens is not lost in a crowd. Otherwise it gets its reviewer: on Orbitary pass 1 orb-9tq's own review found three bypasses of the fix it was meant to make, and code built on an unreviewed base spreads a hole to its siblings. On koujou-ui the folded review still found the epic's one security defect.
+- **A builder owns its lane; code lands it, not a reviewer and not you.** A builder takes its task all the way to ready-to-land: its tests, the acceptance command, `--red`, the gate, the rebase. When it reports `done` you hand the task to `koujou land`, which runs those checks again on the rebased branch and merges it; that is the check that closes the task, and it is the same every time. You read no diff. A model asked to review always finds something, so every reading of a task is another round for its lane whether or not the code was wrong, and every landing waiting on one context is a queue; what a reading catches that the checks cannot (two tasks that disagree, a criterion nobody tested for real) is the epic review's to find, once. Spawn a per-task `factory-reviewer` only when the task is labelled `security` or `review`. Its first review may be folded into the epic review (step 1h) instead, landing on `koujou land` alone, when the task lands last, or when no task still building depends on it or touches its files and its criteria name the entry points it must hold through; at most one folded security first review per epic review, so its lens is not lost in a crowd. Otherwise it gets its reviewer: on Orbitary pass 1 orb-9tq's own review found three bypasses of the fix it was meant to make, and security code built on an unreviewed base spreads a hole to its siblings. On koujou-ui the folded review still found the epic's one security defect.
 - **One independent review of the whole epic**, after the last landing and before validation (step 1h): one reviewer, the full epic diff, every task's criteria. Its blocking findings are fixed in one batch.
 - **No separate tester** unless the plan has a `qa` task (lane L with a UI the builders cannot test from inside their slice). Otherwise each task's builder writes its acceptance tests, named with the task id, as it already must.
 - **A budget, enforced.** At preflight, `koujou budget <epic>` prints the run's budget of agents and time; tell the user it in the start message. Every `koujou spawned` checks it and exits 3 when the run is over it: stop spawning, tell the user what is taking the time and what is left, and go on only when they raise it.
@@ -73,8 +73,8 @@ Beads stamps `started_at` when an issue is first claimed and `closed_at` when it
 now() { date -u +%FT%TZ; }
 bd update <task> --claim --set-metadata claimed_at=$(now)   # when this run takes the task (beads' own started_at may be an older claim)
 bd update <task> --set-metadata built_at=$(now)        # the builder reported done (overwrite on a retry)
-bd update <task> --set-metadata reviewed_at=$(now)     # your check (or its reviewer) passed
-bd update <task> --set-metadata merged_at=$(now)       # it landed on the epic branch
+bd update <task> --set-metadata reviewed_at=$(now)     # a labelled task's own reviewer passed
+koujou land <task>...                                  # stamps merged_at (and reviewed_at, where no reviewer did) on each branch it lands
 koujou spawned <task> --role builder --for "<brief>"   # each agent you spawn for it (--role builder|reviewer|tester); exit 3 = over budget
 koujou spawned <epic> --role validator --for "<brief>" # each agent no single task owns (--role epic-review|validator|scout)
 koujou reported <id> --role <role> --outcome <o> --tokens <n>  # when that agent reports (done|blocked|fail|pass), with its result's total tokens; a stage stamp ends it for you, but only this records tokens
@@ -103,7 +103,7 @@ Each step has a file of its own, so a session reads only what its step needs. Re
 
 ### Stuck
 
-A task is stuck when it hits `max_fix_attempts` or `max_rebases`, when `koujou converge` names it, or when its builder reports a blocker it cannot pass (a deeper defect is not that: it is filed underneath and built first, see *The fix loop*). Don't spend a fourth attempt hoping; the pattern has shown it is not converging.
+A task is stuck when it hits `max_fix_attempts` or `max_rebases` (`koujou land` counts both and says when one is reached), when `koujou converge` names it, or when its builder reports a blocker it cannot pass (a deeper defect is not that: it is filed underneath and built first, see *The fix loop*). Don't spend a fourth attempt hoping; the pattern has shown it is not converging.
 
 ```bash
 bd update <task> --add-label factory:stuck --append-notes "<what was tried, what fails, your read of why>"
