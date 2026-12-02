@@ -75,7 +75,7 @@ If the project already has homes for these (a `REQUIREMENTS.md`, a specs folder,
 
 | Role | Who | May write code | May write beads |
 |---|---|---|---|
-| Orchestrator | This session | Merges only | Yes — the only writer |
+| Orchestrator | This session | No: `koujou land` merges | Yes — the only writer |
 | `factory-builder` | Subagent, one per task, in its own worktree | Yes | No |
 | `factory-reviewer` | Subagent, fresh context: one review of each epic's assembled branch, plus per-task reviews for tasks labelled `security` or `review` | No | No |
 | `factory-security` | Subagents, several at once, each reading a change through one lens (access, input, exposure); only in `factory-security-review`, on demand | No | No |
@@ -84,7 +84,7 @@ If the project already has homes for these (a `REQUIREMENTS.md`, a specs folder,
 
 Two rules carry most of the weight:
 
-- **Nobody grades their own work.** The builder never declares a task done; the orchestrator does, by running the task's acceptance command and the gate and reading the diff against criteria written before the code existed, and one independent reviewer reads the assembled epic.
+- **Nobody grades their own work.** A builder takes its task to a branch that is ready to land, but its word does not land it: `koujou land` runs the task's acceptance command again, proves its tests red without the change and runs the fast gate, against criteria written before the code existed, and one independent reviewer reads the assembled epic.
 - **Lean, inside a budget.** The factory must beat the user working by hand with one agent, or it has no reason to exist. Few builders, few larger tasks, no agent whose report would not change anything; every run has a budget of agents and time that `koujou spawned` enforces, and the retro compares each run against doing it by hand.
 - **One writer for beads.** Subagents report; the orchestrator records. This keeps state honest and avoids races between parallel builders.
 
