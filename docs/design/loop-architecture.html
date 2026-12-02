@@ -133,8 +133,8 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="576" y="306" class="t">Agents</text>
     <text x="576" y="330" class="s">builders, one per task,</text>
     <text x="576" y="348" class="s">in parallel worktrees</text>
-    <text x="576" y="372" class="s">one epic reviewer</text>
-    <text x="576" y="390" class="s">one validator, real product</text>
+    <text x="576" y="372" class="s">a reviewer for security tasks</text>
+    <text x="576" y="390" class="s">a validator when there is a UI</text>
     <text x="576" y="428" class="c">agents/factory-*.md</text>
 
     <rect class="store" x="850" y="40" width="300" height="96"/>
@@ -205,9 +205,8 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
       <tbody>
         <tr><td class="m">direct</td><td>Edits, runs the gate scoped to the diff, <code>koujou ship</code>. No plan, no agents.</td><td class="m">DONE</td></tr>
         <tr><td class="m">awaiting-approval</td><td>Writes requirements, design, plan and tasks. <span class="tag o">owner</span></td><td class="m">AWAITING-APPROVAL</td></tr>
-        <tr><td class="m">wave</td><td>Builders on every ready task in parallel, each to a branch ready to land; <code>koujou land</code> lands them by code: rebase, accept, <code>--red</code>, fast gate, merge.</td><td class="m">CONTINUE</td></tr>
-        <tr><td class="m">epic-review</td><td>One reviewer on the assembled branch; fixes routed to the lane's builder.</td><td class="m">CONTINUE</td></tr>
-        <tr><td class="m">validate</td><td>Full gate once; the validator uses the real product.</td><td class="m">CONTINUE</td></tr>
+        <tr><td class="m">wave</td><td>Builders on every ready task in parallel, each to a branch ready to land; <code>koujou land</code> lands them by code: rebase, accept, <code>--red</code>, fast gate, merge. The pass goes on to the next step.</td><td class="m">CONTINUE when full</td></tr>
+        <tr><td class="m">validate</td><td>Full gate once; the pass uses the real product itself against the approved criteria (a validator when there is a UI), then goes on to ship.</td><td class="m">CONTINUE when full</td></tr>
         <tr><td class="m">fix</td><td>Fix-now bugs, while <code>koujou converge</code> says it converges.</td><td class="m">CONTINUE / STOP</td></tr>
         <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch; still ship while merged with no <code>shipped_at</code>. One-way: held. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
         <tr><td class="m">retro</td><td>Studies the run; improves the profile and the factory in its own PR.</td><td class="m">DONE</td></tr>

@@ -91,6 +91,7 @@ Compare a demo run's `koujou times` with the last one recorded here; a change th
 | 2026-11-26, lean | 23 of 23 checks (two added: inside the budget, retro Speed table) | 2 | 4 (2 builders, epic review, validator) | 7 m 14 s | 0 | 0 |
 | 2026-11-27, with `accept --red` and `--role` | 23 of 23 checks; `--red` red on both tasks | 2 | 4 | 12 m 56 s | 0 | 1 |
 | 2026-12-01, a builder owns its lane, landed by `koujou land` | 22 of 22 checks; three landings of about 3 s each with no model in between; one branch returned for a conflict and landed after its builder rebased (27 s, the same agent continued) | 2 | 4 (2 builders, epic review, validator) | 5 m 50 s (build wave 2 m 19 s; about 8 m from the request to the retro) | 0 | 1 |
+| 2026-12-02, one final check by the orchestrator, no epic review and no validator agent | 22 of 22 checks; each builder used its slice on a real process; the final check was one script of 20 requests, one per acceptance line, and found nothing | 2 | 2 (both builders) | 2 m 45 s (build wave 2 m 14 s) | 0 | 0 (the second builder rebased itself) |
 
 `loop-todo` (the same request through `koujou loop`, headless):
 
@@ -118,6 +119,7 @@ The lean demo above took 7 to 13 minutes and 4 agents for the same product, befo
 | 2026-11-22, second run | 17 of 17 checks | 2 (one under the other) | 7, counted with `koujou spawned` (5 on tasks, 2 for the run) | 6 m 01 s | 2 | 1, 0 |
 | 2026-11-26, lean | 17 of 17 checks | 2 (one under the other) | 5 | about 12 m | 2 | 1, 0 |
 | 2026-12-01, fixes landed by `koujou land` | 17 of 17 checks; round 2 replayed by the orchestrator from the validator's scripts, every condition for that met | 2 (one under the other) | 2 (a validator, and one builder continued twice: blocked, the deeper fix, back to the first bug) | about 5 m | 2 | 1, 0 |
+| 2026-12-02, the orchestrator's own final check | 17 of 17 checks; the check's sweep of 9 requests failed the planted line, round 2 replayed the reproduction and the sweep and looked for nothing new | 2 (one under the other) | 1 (one builder continued twice), about 81,000 tokens | 3 m 51 s | 2 | 1, 0 |
 
 ## Limits worth knowing
 

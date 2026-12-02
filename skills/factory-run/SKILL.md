@@ -1,6 +1,6 @@
 ---
 name: factory-run
-description: Factory stage 4 — the delivery loop. Orchestrates a few builder agents in parallel git worktrees to build an epic's tasks inside a budget of agents and time, each builder taking its own task to ready-to-land and `koujou land` landing it by code, one independent review of the assembled branch, black-box validation, bug triage and a fix loop that stops when it is not converging, then hands over to factory-ship. Use when an epic (or single bead) is planned in beads and the user wants it built and shipped.
+description: Factory stage 4 — the delivery loop. Orchestrates a few builder agents in parallel git worktrees to build an epic's tasks inside a budget of agents and time, each builder taking its own task to ready-to-land and `koujou land` landing it by code, one final check of the assembled product against the approved criteria, bug triage and a fix loop that stops when it is not converging, then hands over to factory-ship. Use when an epic (or single bead) is planned in beads and the user wants it built and shipped.
 ---
 
 # Factory: delivery loop
@@ -13,7 +13,7 @@ epic ──►│ claim → worktree → BUILD (≤3 parallel, each to ready-to-
         └───────────▲───────────────────────┬────────────────────────────────────────────────────┘                 │
                     └── fail, attempts < max ┘   (tasks labelled security/review: an independent reviewer too)     │
    ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-   └─► ONE REVIEW of the assembled branch → START → VALIDATE → findings? → TRIAGE ─► fix now (one batch) → back to waves
+   └─► START → ONE FINAL CHECK against the approved criteria → findings? → TRIAGE ─► fix now (one batch) → back to waves
                                                                                    └► none → report → SHIP
 ```
 
@@ -27,8 +27,8 @@ The factory exists to save the user time: take the requirements once, then build
 
 <!-- protected: reviewer, budgets -->
 - **At most `max_parallel_builders` builders (default 3)**, each holding a coherent slice; the plan makes fewer, larger tasks.
-- **A builder owns its lane; code lands it, not a reviewer and not you.** A builder takes its task all the way to ready-to-land: its tests, the acceptance command, `--red`, the gate, the rebase. When it reports `done` you hand the task to `koujou land`, which runs those checks again on the rebased branch and merges it; that is the check that closes the task, and it is the same every time. You read no diff. A model asked to review always finds something, so every reading of a task is another round for its lane whether or not the code was wrong, and every landing waiting on one context is a queue; what a reading catches that the checks cannot (two tasks that disagree, a criterion nobody tested for real) is the epic review's to find, once. Spawn a per-task `factory-reviewer` only when the task is labelled `security` or `review`. Its first review may be folded into the epic review (step 1h) instead, landing on `koujou land` alone, when the task lands last, or when no task still building depends on it or touches its files and its criteria name the entry points it must hold through; at most one folded security first review per epic review, so its lens is not lost in a crowd. Otherwise it gets its reviewer: on Orbitary pass 1 orb-9tq's own review found three bypasses of the fix it was meant to make, and security code built on an unreviewed base spreads a hole to its siblings. On koujou-ui the folded review still found the epic's one security defect.
-- **One independent review of the whole epic**, after the last landing and before validation (step 1h): one reviewer, the full epic diff, every task's criteria. Its blocking findings are fixed in one batch.
+- **A builder owns its lane; code lands it, not a reviewer and not you.** A builder takes its task all the way to ready-to-land: its tests, the acceptance command, `--red`, the gate, the rebase. When it reports `done` you hand the task to `koujou land`, which runs those checks again on the rebased branch and merges it; that is the check that closes the task, and it is the same every time. You read no diff. A model asked to review always finds something, so every reading of a task is another round for its lane whether or not the code was wrong, and every landing waiting on one context is a queue; what a reading catches that the checks cannot (two tasks that disagree, a criterion nobody tested for real) shows when the assembled product is used, and is the final check's to find, once. Spawn a per-task `factory-reviewer` only when the task is labelled `security` or `review`: on Orbitary pass 1 orb-9tq's own review found three bypasses of the fix it was meant to make, and security code built on an unreviewed base spreads a hole to its siblings.
+- **One final check of the whole epic, and it is yours**, after the last landing (step 3): the gate and every acceptance command on the assembled branch, then the running product used as its user would, held to the success criteria and acceptance lines the user approved and to nothing else. Each builder has already used its own slice; this is the one look at the whole by someone who did not build it. A check that asks what could be better always has an answer, and a run that acts on it never ends: only a criterion that fails, a regression or lost data opens a fix round, and a round's bugs are fixed in one batch. There is no separate review of the epic's diff: the review and the validator were two agents and two passes covering much the same ground, 12 of a small run's 23 minutes.
 - **No separate tester** unless the plan has a `qa` task (lane L with a UI the builders cannot test from inside their slice). Otherwise each task's builder writes its acceptance tests, named with the task id, as it already must.
 - **A budget, enforced.** At preflight, `koujou budget <epic>` prints the run's budget of agents and time; tell the user it in the start message. Every `koujou spawned` checks it and exits 3 when the run is over it: stop spawning, tell the user what is taking the time and what is left, and go on only when they raise it.
 - **Small fixes you make yourself** (see *Small fixes go small*).
@@ -37,7 +37,7 @@ The factory exists to save the user time: take the requirements once, then build
 No security review runs in this loop. The user asks for one when they want it (`factory-security-review`, on the epic branch, a task or the pull request); its findings come back as beads, and a fix the user wants now enters this loop as an ordinary task. On shukka v1 the in-loop security review took most of an 18-hour run (untimed agents building live proofs for 12–16 hours, then a second serial loop of fixes and re-checks), and the user took it out.
 
 <!-- protected: budgets -->
-**Time boxes.** Every agent's brief carries one: a builder 60 minutes, a per-task reviewer 30, the epic review 45, the validator 60. Past it, a reviewer reports what it has verified and marks the rest unverified rather than building a bigger proof; a builder reports `blocked` with what it tried. An agent well past its box is checked and stopped (*A worker that has gone quiet*); waiting on a silent agent is the costliest thing the orchestrator can do.
+**Time boxes.** Every agent's brief carries one: a builder 60 minutes, a per-task reviewer 30, the validator 60. Past it, a reviewer reports what it has verified and marks the rest unverified rather than building a bigger proof; a builder reports `blocked` with what it tried. An agent well past its box is checked and stopped (*A worker that has gone quiet*); waiting on a silent agent is the costliest thing the orchestrator can do.
 <!-- /protected -->
 
 ## What a run works on
@@ -76,11 +76,10 @@ bd update <task> --set-metadata built_at=$(now)        # the builder reported do
 bd update <task> --set-metadata reviewed_at=$(now)     # a labelled task's own reviewer passed
 koujou land <task>...                                  # stamps merged_at (and reviewed_at, where no reviewer did) on each branch it lands
 koujou spawned <task> --role builder --for "<brief>"   # each agent you spawn for it (--role builder|reviewer|tester); exit 3 = over budget
-koujou spawned <epic> --role validator --for "<brief>" # each agent no single task owns (--role epic-review|validator|scout)
+koujou spawned <epic> --role validator --for "<brief>" # each agent no single task owns (--role validator|scout)
 koujou reported <id> --role <role> --outcome <o> --tokens <n>  # when that agent reports (done|blocked|fail|pass), with its result's total tokens; a stage stamp ends it for you, but only this records tokens
-bd update <epic> --set-metadata epic_reviewed_at=$(now) # the epic review (1h) has reported; its findings are fixed or filed
 koujou converge <epic> --record                        # after each triage: the round (round_open, validate_rounds)
-bd update <epic> --set-metadata validated_at=$(now)    # the last validation passed
+bd update <epic> --set-metadata validated_at=$(now)    # the final check passed
 bd update <epic> --set-metadata retro_at=$(now)        # factory-retro has run for it (6)
 ```
 
@@ -94,8 +93,8 @@ Each step has a file of its own, so a session reads only what its step needs. Re
 
 | `koujou next <epic>` says | Read | It holds |
 |---|---|---|
-| `wave`, `epic-review` | `~/.claude/skills/factory-run/steps/build.md` | 1. Build waves (a to h), *Small fixes go small*, *A worker that has gone quiet* |
-| `validate`, `fix` | `~/.claude/skills/factory-run/steps/validate.md` | 2 to 4: the validation target, validation, triage, *The fix loop* (bugs are built as in `build.md`) |
+| `wave` | `~/.claude/skills/factory-run/steps/build.md` | 1. Build waves (a to g), *Small fixes go small*, *A worker that has gone quiet* |
+| `validate`, `fix` | `~/.claude/skills/factory-run/steps/validate.md` | 2 to 4: the validation target, the final check, triage, *The fix loop* (bugs are built as in `build.md`) |
 | `ship`, `retro` | `~/.claude/skills/factory-run/steps/ship.md` | 5. Report and ship, 6. Retro |
 | `direct`, `awaiting-approval`, `blocked` | nothing more | *Headless* and *Waiting on the user* |
 
@@ -161,7 +160,7 @@ All state is in beads and git, so a run can be picked up in a new session: `bd s
 
 | Cut point | Final message |
 |---|---|
-| A build wave fully landed or parked, more to do; or the context is getting full (state saved in beads first) | `{"marker": "CONTINUE", "arg": "<epic>"}` |
+| The context is getting full (state saved in beads first): a finished step is not a cut point, so after one ask `koujou next <epic>` and go on to the step it names, reading its file; a small epic goes from its wave through the final check to shipped in one pass, where every pass it ended on the way started again from nothing | `{"marker": "CONTINUE", "arg": "<epic>"}` |
 | Waiting on CI, a deploy or a time (instead of watching it: the loop waits without a model) | `{"marker": "WAIT", "arg": "<epic>", "wait": {"kind": "ci\|deploy\|time", "id": "<run id or ISO time>", "repo": "<owner/name if the run is in another repository>"}}` |
 | The plan is not approved | `{"marker": "AWAITING-APPROVAL", "arg": "<epic>"}` |
 | A blocker, and no ready task left in the epic | `{"marker": "BLOCKED", "arg": "<bead>"}` |

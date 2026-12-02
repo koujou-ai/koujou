@@ -26,7 +26,7 @@ bd close <id> --reason "recorded"
 
 A decision is **one-way** when no revert restores the old state: deleting or overwriting data, a message to real people, spending money, an auth or permission boundary, text users rely on (legal pages, pricing, promises), a third-party registration, a production change the profile reserves for the user. The factory still builds its recommended option; only that slice's merge waits. The decision bead also gets `factory:one-way`, stays open behind a gate (`bd gate create --blocks <id> --reason "one-way: <what merging would do>"`) and blocks the task that carries it (`bd dep add <task> <id>`, so the built task shows as held); the task lands on the epic branch as usual; `factory-ship` opens the pull request but merges only after `koujou release <bead>`. To ship the rest first, keep a slice with no dependents off the epic branch and ship it after the release.
 
-Most such choices belong in the plan package, so holds stay rare; the epic review checks every classification. For a drafted text users will read, quote the new sentences in full in the hold (a summary of a promise is not the promise), and make every sentence true of the product as shipped, or file an issue for the missing part and say so beside the quote.
+Most such choices belong in the plan package, so holds stay rare; the final check (`factory-run` step 3) checks every classification. For a drafted text users will read, quote the new sentences in full in the hold (a summary of a promise is not the promise), and make every sentence true of the product as shipped, or file an issue for the missing part and say so beside the quote.
 
 ## Stage 1: sweep for them up front
 

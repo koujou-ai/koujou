@@ -9,8 +9,7 @@ a pass that died would leave such a field stale. One `bd export` read.
   blocked            nothing can be built: every remaining task sits behind a gate, a needs-user or a stuck bead
                      (or a gate on the epic itself, or a fix loop that has stopped converging)
   wave               tasks ready, or in flight with no live agent to finish them
-  epic-review        every task landed; no `epic_reviewed_at`
-  validate           reviewed; no `validated_at`, or a fix landed after it
+  validate           every task landed; no `validated_at`, or a fix landed after it (the final check)
   fix                open fix-now bugs after a validation round (triage recorded by `koujou converge --record`)
   ship               validated; no `shipped_at` (merged with the deploy unchecked is still ship)
   retro              shipped (`shipped_at`, or closed); no `retro_at`
@@ -152,12 +151,10 @@ def underlying(issues, sel):
                    blocked_by=sorted(held))
 
     live_roles = {r for r, _ in SP.live_agents(hm)}
-    if not hm.get("epic_reviewed_at"):
-        return res("epic-review", "every task landed; no epic_reviewed_at" + ("; its reviewer is live" if "epic-review" in live_roles else ""))
     last_fix = max((str(meta(d).get("merged_at") or d.get("closed_at") or "") for d in tasks if d.get("issue_type") == "bug"), default="")
     v = str(hm.get("validated_at") or "")
     if not v or (last_fix and last_fix > v):
-        why = "no validated_at" if not v else "a fix landed after the last validation"
+        why = "every task landed; no validated_at" if not v else "a fix landed after the last validation"
         return res("validate", why + ("; the validator is live" if "validator" in live_roles else ""))
     merged = branch_merged(sel if not sel.startswith("factory:") else sel.split(":", 1)[1])
     return res("ship", "validated; no pr_merged_at or shipped_at"
