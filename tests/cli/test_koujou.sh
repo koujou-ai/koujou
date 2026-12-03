@@ -474,7 +474,9 @@ mkdir -p "$WORK/ghepic"; cat > "$WORK/ghepic/gh" <<GH
 L="$WORK/ghe.log"; echo "\$*" >> "\$L"
 case "\$1 \$2" in
   "pr create") echo "https://example.test/pr/11";;
+  "pr list") [[ -n "\$GH_PR_OPEN" ]] && echo "https://example.test/pr/11"; exit 0;;
   "pr checks") [[ -n "\$GH_CHECKS_NONE" ]] && exit 1; [[ -n "\$GH_CHECKS_AFTER" && \$(grep -c "^pr checks" "\$L") -lt \$GH_CHECKS_AFTER ]] && exit 1
+    if [[ -n "\$GH_CHECKS_MANY" ]]; then echo "ci 1	pass"; sleep 0.3; for i in 2 3 4 5 6 7 8 9 10 11 12 13; do echo "ci \$i	pass"; done; exit 0; fi
     echo "ci	pass"; [[ "\$*" == *--watch* && -n "\$GH_CHECKS_FAIL" ]] && exit 1; exit 0;;
   "pr view") echo "feedc0de";;
   "run list") n=\$(grep -c "^run list" "\$L"); [[ \$n -ge 2 ]] && echo 42; exit 0;;
@@ -504,6 +506,11 @@ check "kj-750: a branch whose workflows run on pull requests is not merged while
 : > "$WORK/ghe.log"
 GH_CHECKS_AFTER=3 KOUJOU_SHIP_POLL=1 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-late.out" 2>&1; rc=$?
 check "kj-750: a check that registers late is waited for, watched, and only then is the pull request merged" bash -c 'test "$1" = 0 && grep -q "checks passed" "$0/ship-late.out" && test "$(grep -n "^pr checks.*--watch" "$0/ghe.log" | cut -d: -f1)" -lt "$(grep -n "^pr merge" "$0/ghe.log" | cut -d: -f1)"' "$WORK" "$rc"
+(cd "$WORK/epic-wt" && echo more >> epic.txt && git add -A && git -c user.name=t -c user.email=t@example.test commit -qm "More epic work")
+: > "$WORK/ghe.log"
+GH_CHECKS_MANY=1 GH_PR_OPEN=1 KOUJOU_SHIP_POLL=1 KOUJOU_SHIP_CHECKS_WAIT=2 KOUJOU_VERIFY_EVERY=1 PATH="$WORK/ghepic:$PATH" "$K" ship --branch factory/ep-1 --body-file "$WORK/pr.md" > "$WORK/ship-many.out" 2>&1; rc=$?
+check "kj-dea: a pull request with many checks is seen to have them (gh killed by a closed pipe is not 'no check'), watched and merged" bash -c 'test "$1" = 0 && grep -q "checks passed" "$0/ship-many.out" && grep -q "^pr merge" "$0/ghe.log"' "$WORK" "$rc"
+check "kj-dea: run again on a branch whose pull request is open, ship takes that one up and creates none" bash -c 'grep -q "already open.*example.test/pr/11" "$0/ship-many.out" && ! grep -q "^pr create" "$0/ghe.log" && grep -q "^pr merge https://example.test/pr/11" "$0/ghe.log"' "$WORK"
 
 echo "  the tracker found from a nested code repository and its worktrees (kj-xfm.4)"
 # The second real project's shape: beads in a workspace repository, the product a git repository of its own inside it,

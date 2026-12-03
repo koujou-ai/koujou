@@ -442,6 +442,12 @@ ship_ci_deploy() { local rows; rows="$(grep -E '^\| (Deploy|Watch a deploy) \|' 
   printf '%s' "$rows" | grep -qiE 'gh run|\.github/workflows|github actions' || return 1
   printf '%s' "$rows" | grep -oE '[A-Za-z0-9_.-]+\.ya?ml' | head -1 || true; }
 
+ship_has_checks() { # does the pull request list any check yet? Read all of gh's output before testing it: piped into
+  # `grep -q`, gh is killed by SIGPIPE once grep has its first line, and under pipefail a pull request with many
+  # checks then read as one with none (kj-dea). gh's own exit code says pending or failed, not absent: ignored here.
+  local out; out="$(gh pr checks "$1" 2>/dev/null || true)"; [[ -n "$out" ]]
+}
+
 ship_verify() { # re-run every check until all pass in one attempt, or the time is up
   local mins="$1"; shift; local every="${KOUJOU_VERIFY_EVERY:-30}" secs n=0 c failed
   secs="$(awk -v m="$mins" 'BEGIN { printf "%d", m * 60 }')"; local until=$(( $(date +%s) + secs ))
@@ -551,8 +557,11 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   git push -q -u origin "$branch"
   sha="$(git rev-parse "refs/heads/$branch")"
   local url body; if [[ -n "$body_file" ]]; then body=(--body-file "$body_file"); else body=(--body "$(git log --format='- %s%n%n%b' "origin/$base..$sha")"); fi
-  url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"
-  say "pull request: $url"
+  # A run stopped after the pull request opened (a red check, a wait that ran out) is run again: take that pull
+  # request up, since gh pr create refuses a branch that already has one (kj-dea).
+  url="$(gh pr list --head "$branch" --base "$base" --state open --json url --jq '.[0].url' 2>/dev/null || true)"
+  if [[ -n "$url" ]]; then say "pull request (already open): $url"
+  else url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"; say "pull request: $url"; fi
   if [[ $by_user == 1 ]]; then say "the profile says the user merges: stopping here"; return 0; fi
   if [[ -n "$held" ]]; then say "$hold_msg"; return 0; fi
   # Checks, where the repository has any: a red one stops the ship. Just after the pull request opens its checks may
@@ -563,12 +572,12 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   local poll="${KOUJOU_SHIP_POLL:-5}" waited=0 limit="${KOUJOU_SHIP_CHECKS_WAIT:-90}" owed=0
   if git grep -q 'pull_request' "$sha" -- .github/workflows 2>/dev/null; then owed=1; limit="${KOUJOU_SHIP_CHECKS_WAIT:-600}"; fi
   if git cat-file -e "$sha:.github/workflows" 2>/dev/null; then
-    until gh pr checks "$url" 2>/dev/null | grep -q . || (( waited >= limit )); do sleep "$poll"; waited=$((waited + (poll > 0 ? poll : 1))); done
+    until ship_has_checks "$url" || (( waited >= limit )); do sleep "$poll"; waited=$((waited + (poll > 0 ? poll : 1))); done
   fi
-  if [[ $owed == 1 ]] && ! gh pr checks "$url" 2>/dev/null | grep -q .; then
+  if [[ $owed == 1 ]] && ! ship_has_checks "$url"; then
     say "no check appeared in ${limit}s though the branch has a workflow that runs on pull requests: not merged ($url). Run koujou ship again, or merge it once its checks pass"; exit 1
   fi
-  if gh pr checks "$url" 2>/dev/null | grep -q .; then gh pr checks "$url" --watch >/dev/null || { say "checks failed: not merged ($url)"; exit 1; }; say "checks passed at ${sha:0:12}"; fi
+  if ship_has_checks "$url"; then gh pr checks "$url" --watch >/dev/null || { say "checks failed: not merged ($url)"; exit 1; }; say "checks passed at ${sha:0:12}"; fi
   # Only the commit the checks passed on is merged: if the branch moved since, the merge is refused.
   gh pr merge "$url" "--$method" --match-head-commit "$sha" >/dev/null || { say "the merge was refused (the branch moved after its checks, a conflict, or a required review): not merged ($url)"; exit 1; }
   git push -q origin --delete "$branch" 2>/dev/null || true   # not --delete-branch: it errors from a worktree
