@@ -99,6 +99,7 @@ Compare a demo run's `koujou times` with the last one recorded here; a change th
 |---|---|---|---|---|---|---|---|
 | 2026-12-01, after the step files and parks in beads | 33 of 33 checks | 2 (and one decision) | 6 (plan, two waves, epic review, validate, ship with the retro) | 4 (2 builders, epic review, validator) | 393,164 | $17.95 | about 23 m (the driver stopped the loop once by mistake, 19 s not counted) |
 | 2026-12-01, a builder owns its lane, landed by `koujou land` | 33 of 33 checks | 2 | 5 (plan, the wave, epic review, validate, ship with the retro) | 4 (2 builders, epic review, validator) | about 416,000 (503,723 printed: a continued builder's total counted twice) | $19.09 | 24 m 03 s, one minute of it waiting for the approval; the validation pass alone took 9 m |
+| 2026-12-02, one final check by the pass itself, a pass carrying on through the steps | 33 of 33 checks; no command refused in the second pass | 2 | 2 (the plan; then the wave, the final check, ship and the retro in one) | 2 (both builders) | 168,306 | $9.35 | about 12 m 30 s of work: 2 m 42 s to the approval, 9 m 47 s from the approval to done (the approval itself sat 46 minutes because the test session waited for the loop to exit, not counted) |
 
 ### The same request by hand
 
