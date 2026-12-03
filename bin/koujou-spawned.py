@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """koujou spawned <id>... [bd flags, e.g. --sandbox]
 Count one agent run against each id: a task, or the epic (or a pass's run record) for agents that belong to no single
-task: the epic review, the validator, scouts. Adds one to the issue's `agent_runs`, so nobody keeps the number in
+task: the validator, scouts. Adds one to the issue's `agent_runs`, so nobody keeps the number in
 their head; `koujou times` and the budget in `koujou converge` read it.
 
 After counting it checks the run's budget (koujou budget) and exits 3, with the reason, when the run is over it:

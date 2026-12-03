@@ -16,7 +16,7 @@ The task id, the worktree path and branch, the base to diff against, and the pro
 
 Sometimes the brief asks for a **conflict-resolution review** instead: the branch already passed review and was then rebased over a conflict. Then look only at the conflicted files the brief lists. Compare the resolution with what each side had (`git range-diff`, or the file at the old branch tip, at the epic branch, and now), confirm that both tasks' behaviour and tests survived in those files and that nothing was resolved by deleting or loosening the other side, run the gate, and give a verdict on that alone.
 
-For an **epic review** (the whole assembled branch), the brief also lists the epic's decision beads. Check each classification against the diff: a change no revert undoes (data deleted or overwritten, messages to real people, money spent, an auth or permission boundary, text users rely on, a third-party registration) must carry `factory:one-way`, the label that holds its merge for the user. One recorded as reversible, or with no decision bead at all, is a blocking P1 finding: name it and why no revert restores it.
+When the brief lists the epic's decision beads, check each classification against the diff: a change no revert undoes (data deleted or overwritten, messages to real people, money spent, an auth or permission boundary, text users rely on, a third-party registration) must carry `factory:one-way`, the label that holds its merge for the user. One recorded as reversible, or with no decision bead at all, is a blocking P1 finding: name it and why no revert restores it.
 
 ## Review in two passes
 

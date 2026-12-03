@@ -53,6 +53,8 @@ def profile_commands(path=None):
             if part and not part.startswith("cd "):
                 words = [w for w in part.split() if "=" not in w]  # PORT=3000 npm start → npm start
                 rules += [f"Bash({part})", f"Bash({part} *)"] + ([f"Bash({words[0]} *)"] if words else [])
+                if words and words[0] in ("npm", "npx", "yarn", "pnpm"):
+                    rules.append("Bash(node *)")  # the project's own runtime: one test file, a script of the final check
                 # the program itself (npm, node, pytest…): reviewers and validators run it in other forms in worktrees
     return rules
 

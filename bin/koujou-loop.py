@@ -334,7 +334,8 @@ class Loop:
         if self.bypass:
             cmd += ["--dangerously-skip-permissions", "--add-dir", wt, *dirs]
         else:
-            cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, *dirs, "--allowedTools", f"Edit(/{wt}/**)", *rules]
+            cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, *dirs, "--allowedTools", f"Edit(/{wt}/**)", *rules,
+                    f"Bash(bash {wt}/*)"]  # the final check's own scripts (evidence/sweep.sh), replayed in a fix round
         if fac:
             cmd += ["--add-dir", fac]
         settings = project() / ".claude" / "settings.json"

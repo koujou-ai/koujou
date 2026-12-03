@@ -719,9 +719,7 @@ nbg=$(bd gate create --blocks $nb --reason "Waiting on the user: a key" 2>/dev/n
 check "kj-po8.1: every remaining task behind a gate is blocked, naming the gate" bash -c '[ -n "$2" ] && echo "$1" | grep -q "^blocked  | $2 |"' _ "$(nx $ne)" "$nbg"
 bd gate resolve $nbg >/dev/null 2>&1 || bd close $nbg >/dev/null
 bd update $nb --add-label factory:awaiting-merge >/dev/null
-check "kj-po8.1: every task landed (closed or awaiting merge) and no epic_reviewed_at is epic-review" test "$(step $ne)" = epic-review
-bd update $ne --set-metadata epic_reviewed_at=$(now) >/dev/null
-check "kj-po8.1: reviewed and never validated is validate" test "$(step $ne)" = validate
+check "kj-po8.1: every task landed (closed or awaiting merge) and never validated is validate, with no review step between" test "$(step $ne)" = validate
 "$K" spawned $ne --role validator >/dev/null; "$K" reported $ne --role validator --outcome fail >/dev/null
 nbug=$(bd create "validator found it" -t bug -p 1 --parent $ne --silent)
 check "kj-po8.1: an open fix-now bug after a validation round is fix, and asks for the triage record" bash -c 'echo "$1" | grep -q "^fix $2 |.*koujou converge .* --record"' _ "$(nx $ne)" $nbug
@@ -772,7 +770,7 @@ check "kj-pcx: ready lists the covering task and not the covered issues" bash -c
 check "kj-pcx: accept --label passes when only covered issues lack a command, and counts them" bash -c 'o=$("$0" accept --label factory:pass-8) && echo "$o" | grep -q "1 passed, 0 failed, 0 without an acceptance command, 2 covered by a task"' "$K"
 check "kj-pcx: converge does not count covered bugs as open fix-now bugs" bash -c '"$0" converge --label factory:pass-8 | grep -q "^continue: 0 open fix-now"' "$K"
 bd update $c8t -s in_progress --add-label factory:awaiting-merge >/dev/null
-check "kj-pcx: once the covering task has landed the pass moves on (epic-review), with covered issues still open" test "$(step --label factory:pass-8)" = epic-review
+check "kj-pcx: once the covering task has landed the pass moves on (validate), with covered issues still open" test "$(step --label factory:pass-8)" = validate
 check "kj-po8.1: --json is one object with exactly epic, step, detail, ready and blocked_by" bash -c '"$0" next "$1" --json | python3 -c "
 import json,sys
 r=json.load(sys.stdin)
@@ -824,6 +822,7 @@ check "kj-po8.2: CONTINUE runs the next pass at once, DONE ends the epic, one lo
 check "kj-po8.2: a pass is claude -p /factory-run <epic> --headless, JSON out with the marker schema, dontAsk, never skipping permissions unless the owner chose bypass" bash -c 'l=$(head -1 "$0/args"); [[ "$l" == "-p /factory-run $1 --headless --step "*" --output-format json --json-schema "*"--permission-mode dontAsk"* ]] && [[ "$l" == *"\"AWAITING-APPROVAL\""* ]] && ! grep -q dangerously "$0/args" && [ "$(grep -c -- "\"--dangerously-skip-permissions\"" "$2")" = 1 ] && grep -q "if self.bypass:" "$2"' "$FC" "$lep" "$TESTS_DIR/../bin/koujou-loop.py"
 check "kj-po8.5: the --json-schema a pass gets has no \$schema line (claude rejects the 2020-12 meta-schema)" bash -c '! head -1 "$0/args" | grep -q "json-schema.org"' "$FC"
 check "kj-po8.5: a pass may write in the task worktrees: an absolute Edit rule for <repo>/../.factory-worktrees/<repo-name>" bash -c 'grep -q -- "--allowedTools Edit(/$1/.factory-worktrees/loop/\*\*)" "$0/args"' "$FC" "$(cd "$LP/.." && pwd -P)"
+check "a pass may run the final check's scripts under the worktree root with bash, and bash nowhere else" bash -c 'grep -q -- "Bash(bash $1/.factory-worktrees/loop/\*)" "$0/args" && ! grep -q -- "Bash(bash \*)" "$0/args"' "$FC" "$(cd "$LP/.." && pwd -P)"
 check "kj-po8.2: DONE notifies" grep -q "$lep done" "$KOUJOU_STATE/notifications.log"
 check "kj-po8.2: the marker schema is valid JSON naming every marker" python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["properties"]["marker"]["enum"]==["CONTINUE","WAIT","AWAITING-APPROVAL","BLOCKED","DONE","STOP"] and s["properties"]["wait"]["properties"]["kind"]["enum"]==["ci","deploy","time"]' "$TESTS_DIR/../skills/factory-run/marker.schema.json"
 
@@ -1053,7 +1052,7 @@ git worktree add -q -b "factory/$fe" "$WORK/firstrun-epic" && mkdir -p "$WORK/fi
 bd update "$fe" --spec-id docs/factory/x/requirements.md >/dev/null 2>&1 || bd update "$fe" --set-metadata spec_id=docs/factory/x/requirements.md >/dev/null
 check "kj-po8.5: approve finds the plan package on the epic branch's worktree and commits the approval there" bash -c 'git -c user.name=t -c user.email=t@example.test -C "$2" config user.name t; "$0" approve "$1" >/dev/null 2>&1; grep -q "^status: approved" "$2/docs/factory/x/requirements.md" && git -C "$2" log -1 --format=%s | grep -q "Plan approved"' "$K" "$fe" "$WORK/firstrun-epic"
 printf '# P\n\n| Purpose | Command |\n|---|---|\n| Gate | `PORT=3000 npm start && npm test` |\n' > FACTORY.md
-check "kj-po8.5: the allow-list allows each profile command's program (npm *) and validators' curl, without dead worktree rules" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import importlib.util as u; s=u.spec_from_file_location("al", sys.argv[1]+"/koujou-allowlist.py"); m=u.module_from_spec(s); s.loader.exec_module(m); r=m.BASE+m.profile_commands(); assert "Bash(npm *)" in r and "Bash(curl *)" in r and not any("../" in x for x in r), r' "$TESTS_DIR/../bin"
+check "kj-po8.5: the allow-list allows each profile command's program (npm *) and validators' curl, without dead worktree rules" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import importlib.util as u; s=u.spec_from_file_location("al", sys.argv[1]+"/koujou-allowlist.py"); m=u.module_from_spec(s); s.loader.exec_module(m); r=m.BASE+m.profile_commands(); assert "Bash(npm *)" in r and "Bash(node *)" in r and "Bash(curl *)" in r and not any("../" in x for x in r), r' "$TESTS_DIR/../bin"
 echo "  the README tells a new user how to run the factory without a chat (kj-07q.1)"
 RD="$TESTS_DIR/../README.md"
 check "kj-07q.1: the README has a section on running without a chat, at most 250 words, naming the loop's commands, the notifications log, the board and the design" python3 -c 'import re,sys,pathlib
