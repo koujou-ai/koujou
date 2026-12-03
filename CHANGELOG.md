@@ -2,6 +2,15 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-12-02 — `koujou ship` sees a pull request's checks however many there are, and can be run again (kj-dea)
+
+A pass of two bugs on the second real project reached a green pull request 16 minutes after its first claim. `koujou ship` then waited its full 600 seconds and stopped with "no check appeared", though all 13 checks had passed within 5 minutes; run again as its message advised, it died at `gh pr create` because the pull request existed. The orchestrator merged by hand.
+
+- **bin/koujou (`ship_has_checks`):** the test for "does this pull request list a check" read `gh pr checks … | grep -q .` under `set -o pipefail`. `grep -q` leaves at the first line, gh is killed by the closed pipe while writing the rest, and the pipeline fails: a pull request with many checks read as one with none. One or two checks fit a single write, which is why the kj-750 tests passed. The output is now read whole before it is tested.
+- **bin/koujou (`ship`):** before creating a pull request it looks for an open one from the branch into the base and takes that up, so a ship stopped after the pull request opened can be run again.
+- Two CLI checks (`kj-dea:`), with a `gh` stub that prints 13 check lines with a pause after the first.
+- **Expected effect:** on a repository with several checks, `koujou ship` merges within a poll of the last check passing; no run reports a hand-typed `gh pr merge`.
+
 ## 2026-12-02 — one final check against the approved criteria; no epic review, and the orchestrator makes the check itself (asked for by the owner, who approved the change to the protected sections)
 
 The owner: sub-agents were meant to test their own work, and a pass that looks again always finds new items, so the end of a run should be one check that everything approved is done, by the orchestrator, sending out more builders only for what is missing. The `loop-todo` run agrees on the cost: the epic review and the validator were two of its five passes and 12 of its 23 minutes; the validator took four times as long headless as in chat and was refused three commands by the allow-list.
