@@ -2,7 +2,29 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
-## 2026-12-07 — the first `loop-todo` on phases 0 to 3: it builds and ships, at five times the cost of the run before it (a real run, cut in two by the machine's sleep)
+## 2026-12-08 — `loop-todo` again, and its control: on one machine this cut costs 1.9 times `main` and takes half as long again (two real runs, back to back)
+
+The run of 2026-12-07 was cut in two by the machine's sleep, and it had nothing to be compared with: the row before it came from another machine. On 2026-12-08 the request was run twice, one run after the other, on one machine with one command (`--effort high`, no MCP servers): through this cut, then through `main` at `0557d5f`. `main`'s loop does not start in a workspace Claude Code has not trusted, so its start check was given a configuration that calls the fixture trusted, and its passes ran on the machine's own.
+
+| | This cut | `main` |
+|---|---|---|
+| Checks | 33 of 33 | 31 of 33 |
+| The plan | 3 tasks, one and then two side by side | 1 task for the whole request, and a bead for a stale line it found in the profile |
+| Cost | $47.23 | $24.77 |
+| First start to done | 44 m 39 s | 30 m 23 s |
+| To the approval | 11 m 59 s, $13.44 | 10 m 28 s, $8.00 |
+| From the approval to done | 31 m 35 s, $33.79 | 18 m 51 s, $16.77 |
+| Agents | 16: 3 builders, 5 readers of the plan, 8 that took a slot of the wave and found no task | 1 builder |
+| Commands refused | 54 | 16 |
+
+- **What the $22.47 between them is made of,** from the transcripts: the five readers of the plan, $6.71; the eight empty slots, $3.57; three builders where `main` had one, $16.61 against $6.49; and $2.07 more in the passes' own turns. Nearly all of it is phase 3: a review for a plan this small, slots that ask with a new agent, and a plan cut for width where one builder was enough.
+- **What it says of the entry of 2026-12-07:** the $9.35 of 2026-12-02 was another machine's. `main` costs $24.77 on this one, so like for like the cut costs 1.9 times `main` on this request, not five.
+- **`main`'s two failed checks are one bead.** Its plan filed the stale line as a task of the epic and closed it with no acceptance command and no landing.
+- **One run each.** A plan differs from run to run (this cut planned two tasks on 2026-12-07 and three here), and no number here is an average.
+- **tests/README.md** has both rows; **docs/design/plan.md** names them in the owner's list. No skill, worker or command is changed.
+- **Expected effect:** none on a run. Three changes would bring this cut to `main`'s cost on a small request, and each is measured against these two rows: no review by agents for a plan of a few tasks, a slot that learns from code and not from a new agent that nothing is left, and a plan that is not cut wider than its request.
+
+## 2026-12-07 — the first `loop-todo` on phases 0 to 3: it builds and ships (a real run, cut in two by the machine's sleep)
 
 Phases 0 to 3 had run only under stand-ins. This is `loop-todo` through `koujou loop start --factory`, with real headless passes. The first pass wrote the plan and had five fresh agents read it (`koujou-plan-review`: nothing standing); `koujou approve` checked it by code. The second pass hosted the wave as a workflow: two builders took, built and handed in side by side (5 m 02 s and 7 m 15 s), and code landed and closed both, in 5 s each. The pass made the final check, had a reviewer read a commit it had added after validation, pinned with a test the one decision the reviewer found unpinned, and merged into `main`. Then the machine slept. The test stopped that pass at its time limit two hours later. Started again fourteen hours after the sleep, the loop was told by `koujou next` that the branch was merged and the ship unfinished, and one pass stamped, closed and wrote the retro. 32 of 33 checks; the numbers are in `tests/README.md`.
 
@@ -18,7 +40,7 @@ Phases 0 to 3 had run only under stand-ins. This is `loop-todo` through `koujou 
   - **`koujou status` in a pass** ends in a traceback where the allow-list refuses `ps`.
   - **Refused commands.** Thirteen over the three passes: output piped into `python3 -c`, `mv`, `chmod`, `rm -rf`, `lsof`, two commands joined by `;`.
   - The run's own retro, which changes no factory file in a test run, adds one for `factory-plan`: where two acceptance criteria give different answers for inputs that can occur together, a third must say which wins. That was the unpinned decision the reviewer found.
-- **Expected effect:** none on a run, since nothing a run reads has changed. A change to the wave's slots, to the size of plan a review is worth, or to the budget's clock is measured against this row. What the row is owed first is its control: the same request through `main`, on the same machine and at the same effort.
+- **Expected effect:** none on a run, since nothing a run reads has changed. A change to the wave's slots, to the size of plan a review is worth, or to the budget's clock is measured against this row. Its control, the same request through `main` on the same machine at the same effort, is the entry of 2026-12-08.
 
 ## 2026-12-05 — the loop starts in a workspace Claude Code has not trusted (a real pair of headless runs)
 
