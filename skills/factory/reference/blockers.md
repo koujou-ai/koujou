@@ -22,6 +22,8 @@ bd create "<the choice>" -t decision --parent <epic> -l factory:decision --silen
 bd close <id> --reason "recorded"
 ```
 
+Nor does a stuck task (`factory:stuck`) wait: three seats vote on it blind (`koujou panel`), code applies the vote, and the user is told.
+
 ### One-way decisions: built, but the merge waits
 
 A decision is **one-way** when no revert restores the old state: deleting or overwriting data, a message to real people, spending money, an auth or permission boundary, text users rely on (legal pages, pricing, promises), a third-party registration, a production change the profile reserves for the user. The factory still builds its recommended option; only that slice's merge waits. The decision bead also gets `factory:one-way`, stays open behind a gate (`bd gate create --blocks <id> --reason "one-way: <what merging would do>"`) and blocks the task that carries it (`bd dep add <task> <id>`, so the built task shows as held); the task lands on the epic branch as usual; `factory-ship` opens the pull request but merges only after `koujou release <bead>`. To ship the rest first, keep a slice with no dependents off the epic branch and ship it after the release.
@@ -72,7 +74,7 @@ Some needs only appear once someone is in the code. The path is always the same:
 3. **The factory keeps running** on everything not behind a gate; a one-way hold blocks nothing until the ship.
 4. **The user hears of it at once**, in one line with what to run: `koujou notify "<project>: needs you" "<what, where> — then: koujou supply <bead>"` (`koujou release <bead>` for a hold).
 5. **When the user has supplied it** (`koujou supply <bead>` resolves the gate and closes the bead; in a chat, do that yourself), the blocked tasks reappear in `bd ready`, and the first of them verifies the thing with the cheapest real call.
-6. **If the epic finishes first**, the gated tasks are moved out of it (`bd update <task> --parent "" --add-label factory:deferred`; the gate stays), and the report lists them under "Waiting on you" with exactly what is needed to pick them up in the next pass.
+6. **If the epic finishes first**, `koujou defer <epic>`, which the loop runs, moves the gated tasks out of it (`bd update <task> --parent "" --add-label factory:deferred`; the gate stays), and the report lists them under "Waiting on you" with exactly what is needed to pick them up in the next pass.
 
 What is waiting on the user, at any time: `bd list --label factory:needs-user --status open`, `bd list --label factory:one-way --status open` and `bd gate list`.
 

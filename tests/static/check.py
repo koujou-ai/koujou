@@ -79,11 +79,14 @@ for path in docs:
         if label not in documented and label.rstrip("-") not in documented:
             fail(f"{path.relative_to(ROOT)}: uses label factory:{label}, which beads.md does not document")
 
-# 5. every `koujou <sub>` mentioned is implemented, and every one implemented is in the README
+# 5. every `koujou <sub>` mentioned is implemented, and every one implemented is in the README. A command's name may
+# hold a hyphen (`plan-check`) and is read whole: cut at the hyphen, `koujou plan-check` would be taken for `koujou plan`,
+# which nothing implements, and its dispatch line for no command at all.
+SUB = r"[a-z]+(?:-[a-z]+)*"
 cli = (ROOT / "bin/koujou").read_text()
-implemented = set(re.findall(r"^  ([a-z]+)\)", cli, re.M))
+implemented = set(re.findall(rf"^  ({SUB})\)", cli, re.M))
 for path in docs:
-    for sub in set(re.findall(r"`koujou ([a-z]+)\b", path.read_text())):
+    for sub in set(re.findall(rf"`koujou ({SUB})\b", path.read_text())):
         if sub not in implemented:
             fail(f"{path.relative_to(ROOT)}: mentions `koujou {sub}`, which bin/koujou does not implement")
 readme = (ROOT / "README.md").read_text()
@@ -292,6 +295,38 @@ for script in sorted(ROOT.glob("bin/*.py")) + sorted(ROOT.glob("tests/**/*.py"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in bound:
             fail(f"{script.relative_to(ROOT)}:{node.lineno}: uses `{node.id}`, which nothing in the file defines or imports")
+
+# 16. R17: the factory may not grow by what it reads, the steps it can be at or the markers a pass can end on. Four counts
+# against tests/static/r17.json, the baseline taken at the commit before phase 0 changed anything. Until phase 3 sets
+# `enforce`, they are only reported; then words, steps or markers above the baseline fail. Lines in bin/ are only ever
+# reported: code that replaces prose may grow, and each phase's CHANGELOG entry says by how much.
+def r17_counts(root):
+    read = [p for d in ("skills", "agents") for pat in ("**/*.md", "**/*.schema.json") for p in (root / d).glob(pat)]
+    nxt = (root / "bin/koujou-next.py").read_text().split('"""')[1]
+    return {
+        "words": sum(len(p.read_text().split()) for p in set(read)),
+        "lines": sum(len(p.read_text(errors="replace").splitlines()) for p in (root / "bin").iterdir() if p.is_file()),
+        "steps": len(re.findall(r"^  ([a-z][a-z-]+)  ", nxt, re.M)),   # as 12 reads them, done and parked included
+        "markers": len(json.loads((root / "skills/factory-run/marker.schema.json").read_text())["properties"]["marker"]["enum"]),
+    }
+
+
+r17 = r17_counts(ROOT)
+r17_file = ROOT / "tests/static/r17.json"
+try:
+    r17_base = json.loads(r17_file.read_text())
+    r17_base = {**{k: int(r17_base[k]) for k in r17}, "commit": r17_base["commit"], "enforce": r17_base["enforce"] is True}
+except (OSError, ValueError, KeyError, TypeError):
+    r17_base = None
+    fail(f"{r17_file.relative_to(ROOT)}: missing or malformed (the counts here: {json.dumps(r17)})")
+if r17_base:
+    print("  r17: " + ", ".join(f"{k} {v} (baseline {r17_base[k]})" for k, v in r17.items())
+          + f" at {r17_base['commit']}; enforce {'on' if r17_base['enforce'] else 'off'}")
+    for k in ("words", "steps", "markers"):
+        if r17_base["enforce"] and r17[k] > r17_base[k]:
+            fail(f"R17: {k} {r17[k]} is {r17[k] - r17_base[k]} above the baseline {r17_base[k]} (tests/static/r17.json)")
+else:
+    print("  r17: " + ", ".join(f"{k} {v}" for k, v in r17.items()) + " (no baseline)")
 
 for w in warns:
     print(f"  warn  {w}")

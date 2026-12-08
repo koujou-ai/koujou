@@ -3,7 +3,8 @@
 Koujou is mostly prose: skills and worker definitions that agents follow. A typo in a script fails loudly; a weak sentence in a worker file fails quietly, weeks later, as a bug a reviewer waved through. These tests exist to make the second kind fail loudly too, before a change is pushed.
 
 ```bash
-tests/run.sh          # tiers 0 and 1: a few minutes, no model. CI runs this on every pull request.
+tests/run.sh          # tiers 0 and 1, no model. CI runs this on every pull request.
+tests/run.sh cli      # tier 1 alone: every tests/cli/test_*.sh, KOUJOU_JOBS files at once
 ```
 
 ```text
@@ -19,7 +20,7 @@ tests/run.sh          # tiers 0 and 1: a few minutes, no model. CI runs this on 
 | Tier | What it checks | Needs | Cost |
 |---|---|---|---|
 | **0. Static** (`tests/static/check.py`) | The prose is consistent with itself: every skill, worker, file, label, limit and `koujou` command that one file names exists in another; frontmatter is valid; scripts parse; scenarios are well formed | python3 | under a second |
-| **1. CLI** (`tests/cli/test_koujou.sh`) and scenario setups | `koujou init`, `doctor`, `accept`, `land`, `ready`, `spawned`, `times`, `wait` and `converge` against real beads in a temp directory; every scenario's fixture still builds | beads | one to two minutes in CI, five or more on a laptop |
+| **1. CLI** (`tests/cli/test_*.sh`, one file an area) and scenario setups | `koujou init`, `doctor`, `accept`, `land`, `gate`, `close`, `defer`, `plan-check`, `wave`, `panel`, `next`, `ship`, `loop`, `ready`, `spawned`, `times`, `wait` and `converge` against real beads in a temp directory, with a stand-in `claude` and `gh`; the workflow scripts under a stand-in for the Workflow tool; every scenario's fixture still builds | beads; Node for the workflow scripts, whose checks are skipped by name without it | minutes: the files run side by side, `KOUJOU_JOBS` at a time (default half the cores), and the slowest files set the time |
 | **2. Module scenarios** (`tests/scenarios/*`, `tier: module`) | One worker, or one stage (spec, plan, adopt) run on its own up to its gate, in a prepared situation, judged by what is true afterwards | Claude Code | one agent each: under a minute for a worker, two to three for a stage. The two browser scenarios share one browser: run them one after the other |
 | **3. Demo** (`tests/scenarios/demo-todo`, `demo-fix-loop`) | The whole pipeline, from a raw request to a merged branch; and the fix loop on a built epic with a planted bug whose cause is one level deeper | Claude Code | 4 to 10 agent runs; 5 to 8 for the fix loop |
 
@@ -58,7 +59,28 @@ A new rule in a skill or worker file should arrive with a scenario that fails wi
 5. Prove the test tests something: run it against the factory **without** your change and watch it fail, then with it.
 6. `tests/run.sh` (the static tier checks your scenario is well formed), then `/factory-test <your subject>`.
 
-Changes to the CLI get a line in `tests/cli/test_koujou.sh` instead. A new cross-reference rule (a new kind of name one file may use from another) gets a check in `tests/static/check.py`.
+Changes to the CLI get their checks in the file for their area under `tests/cli/`, or in a new `tests/cli/test_<area>.sh`; a task of the plan writes `tests/cli/test_<task>.sh` and names each check `<task>: …`. A file starts with `. "$(dirname "$0")/../lib/cli.sh" || exit 1`, which gives it the suite's setup (a temp `WORK` removed on exit, `KOUJOU_STATE` and `CLAUDE_CONFIG_DIR` inside it, this checkout's `bin` first on the path, `DO_NOT_TRACK=1`, the stand-ins of `tests/lib/shim/` where the machine lacks a `timeout` or has binary git hooks, and the fake `claude` and `gh` the loop runs against), and ends with `finish`. A scenario's `setup.sh` gets `DO_NOT_TRACK=1` and the `bd` stand-in from `tests/lib/todo.sh`, whoever runs it. A new cross-reference rule (a new kind of name one file may use from another) gets a check in `tests/static/check.py`.
+
+How a CLI test is written:
+
+- **A file depends on no other file.** That is what lets `tests/run.sh cli` run them side by side.
+- **Inside a file, checks may build on one another** where that keeps it compact: one small fixture, made once, shared by a handful of checks. When they do, run the file, not one check out of the middle of it.
+- **The fixture is the smallest thing that shows the behaviour:** a bare repository with a few beads, or the `todo` fixture; never an application built for the test.
+- **Small does not mean weak.** A new rule still comes with a check that fails without it.
+- **No check depends on the machine's speed.** A check waits for what it tests (a log line, a file, a poll), never for a fixed sleep; a time limit only stops a hang (300 s or more); nothing asserts an upper bound on seconds.
+
+To run one file: `bash tests/cli/test_<area>.sh`. To run one task's checks alone: `KOUJOU_CHECK='^<task>:' tests/run.sh cli`. `KOUJOU_CHECK` is a regular expression matched against the check names in every file; a file with no check that can match is not started, and in a file that is, a check that does not match is skipped, command and all.
+
+### Workflow scripts, under Node
+
+The build wave, the panel and the plan review are Claude Code workflows (`workflows/*.js`), and the Workflow tool runs only inside a session. `tests/lib/workflow.mjs` stands in for it: it runs a script under Node with the tool's globals (`agent`, `parallel`, `pipeline`, `log`, `phase`, `args`) and without a clock, a file or a process, as the tool does. Each `agent()` call is played by a bash player, `tests/lib/players/<agentType>.sh`, which gets the brief on its stdin, runs the real `koujou` against real beads in the test's `WORK`, and prints the agent's return as its last line; a player that prints nothing or fails is a dead agent.
+
+```bash
+node tests/lib/workflow.mjs workflows/koujou-wave.js --meta        # the script parses, and its meta is a pure literal
+node tests/lib/workflow.mjs <script.js> --args '<json>' --players <dir> --events <file>
+```
+
+It prints `{meta, result, logs, phases, agents, peak}`, and `--events` gets a line for each agent's start and end, so a check can read who ran beside whom. Node is a need of these tests only: nothing in `bin/` runs it, and where `node` is not installed the checks that need it are skipped by name, as a missing `bd` skips a file. The stand-in shows a script's order and its pool; what a wave decides is tested with the commands themselves (`tests/cli/test_p3-wave-cli.sh`). What it cannot show is the tool: see "The owner's first real run".
 
 ## What is covered
 
@@ -77,7 +99,7 @@ Changes to the CLI get a line in `tests/cli/test_koujou.sh` instead. A new cross
 | `skills/factory-run/SKILL.md` and the stages around it | `demo-todo` (a clean run), `demo-fix-loop` (validation finds a bug; triage, the bug stack, `koujou converge`) |
 | `bin/koujou-loop.py` and `factory-run --headless` | `loop-todo` (`demo-todo` through `koujou loop`: real headless passes, the only owner action `koujou approve`), `loop-fix` (`demo-fix-loop` through the loop, the fix rounds crossing passes). Run with `koujou loop start --factory <this checkout>` so the passes read this checkout's skills, not ~/.claude's |
 
-Not covered yet, and good first contributions: `factory-design` on its own; the tester's reviewer catching a suite that passes on a wrong stand-in product; the stuck path (a fix that fails validation twice, a chain deeper than `max_fix_depth`) with real agents; `factory-ship` against a remote; a retro that changes the factory itself (the scenario's retro is a test run, which may not); and two rules in `factory-run` that only an orchestrator in a long run meets: replacing a worker gone quiet (the flag itself, in `koujou ready`, is tested in tier 1) and fixing a pre-existing security finding whose harm the epic raises (seen once, in a `demo-todo` run, without being asked for). The CLI tier covers what the second real project's shape broke: a code repository apart from the tracker (`BEADS_DIR`, a nested code repository and its worktrees, a `- Tracker:` line), tasks left open until the merge (`koujou ready`, `koujou converge`), a runner that prints the worktree path but no test names (`koujou accept`), and agents nobody counted (`koujou spawned`).
+Not covered yet, and good first contributions: a panel run by the real Workflow tool (a wave and a plan review were, in `loop-todo` on 2026-12-07), and a wave that dies and is started again with real agents; `factory-design` on its own; the tester's reviewer catching a suite that passes on a wrong stand-in product; the stuck path (a fix that fails validation twice, a chain deeper than `max_fix_depth`) with real agents; `factory-ship` against a remote; a retro that changes the factory itself (the scenario's retro is a test run, which may not); and two rules in `factory-run` that only an orchestrator in a long run meets: replacing a worker gone quiet (the flag itself, in `koujou ready`, is tested in tier 1) and fixing a pre-existing security finding whose harm the epic raises (seen once, in a `demo-todo` run, without being asked for). The CLI tier covers what the second real project's shape broke: a code repository apart from the tracker (`BEADS_DIR`, a nested code repository and its worktrees, a `- Tracker:` line), tasks left open until the merge (`koujou ready`, `koujou converge`), a runner that prints the worktree path but no test names (`koujou accept`), and agents nobody counted (`koujou spawned`).
 
 ## Demo baseline
 
@@ -100,6 +122,7 @@ Compare a demo run's `koujou times` with the last one recorded here; a change th
 | 2026-12-01, after the step files and parks in beads | 33 of 33 checks | 2 (and one decision) | 6 (plan, two waves, epic review, validate, ship with the retro) | 4 (2 builders, epic review, validator) | 393,164 | $17.95 | about 23 m (the driver stopped the loop once by mistake, 19 s not counted) |
 | 2026-12-01, a builder owns its lane, landed by `koujou land` | 33 of 33 checks | 2 | 5 (plan, the wave, epic review, validate, ship with the retro) | 4 (2 builders, epic review, validator) | about 416,000 (503,723 printed: a continued builder's total counted twice) | $19.09 | 24 m 03 s, one minute of it waiting for the approval; the validation pass alone took 9 m |
 | 2026-12-02, one final check by the pass itself, a pass carrying on through the steps | 33 of 33 checks; no command refused in the second pass | 2 | 2 (the plan; then the wave, the final check, ship and the retro in one) | 2 (both builders) | 168,306 | $9.35 | about 12 m 30 s of work: 2 m 42 s to the approval, 9 m 47 s from the approval to done (the approval itself sat 46 minutes because the test session waited for the loop to exit, not counted) |
+| 2026-12-07, phases 0 to 3 (the plan checked by code and read by fresh agents, the wave a workflow), with `--factory` and `--effort high` | 32 of 33 checks. The machine slept while the second pass was closing the ship, after the merge; the test stopped that pass at its time limit two hours later, and the loop, started again fourteen hours after the sleep, closed the run in one pass. The check that fails is the budget, whose clock counted those hours | 2 | 3 (the plan; the wave, the final check and the merge; then the stamps, the close and the retro) | 3 that koujou counted (2 builders, and a reviewer for a commit made after validation) and 11 it did not: 5 readers of the plan, and 6 that took a slot of the wave to learn it held no task | 105,722 recorded (the builders' are not) | $48.71: $13.58, $29.50 and $5.63. The loop's log holds $19.21, since a pass that is killed leaves no cost | about 46 m of work: 12 m 15 s to the approval, 1 m 12 s waiting for it, 26 m 18 s from the approval to the merge into `main`, 6 m to close and write the retro (14 h 52 m by the clock) |
 
 ### The same request by hand
 
@@ -121,6 +144,62 @@ The lean demo above took 7 to 13 minutes and 4 agents for the same product, befo
 | 2026-11-26, lean | 17 of 17 checks | 2 (one under the other) | 5 | about 12 m | 2 | 1, 0 |
 | 2026-12-01, fixes landed by `koujou land` | 17 of 17 checks; round 2 replayed by the orchestrator from the validator's scripts, every condition for that met | 2 (one under the other) | 2 (a validator, and one builder continued twice: blocked, the deeper fix, back to the first bug) | about 5 m | 2 | 1, 0 |
 | 2026-12-02, the orchestrator's own final check | 17 of 17 checks; the check's sweep of 9 requests failed the planted line, round 2 replayed the reproduction and the sweep and looked for nothing new | 2 (one under the other) | 1 (one builder continued twice), about 81,000 tokens | 3 m 51 s | 2 | 1, 0 |
+
+## The owner's first real run
+
+Every check of the wave runs under the stand-in, so before `koujou loop` hosted a wave unattended, real `claude -p` passes hosted a throwaway workflow on the `todo` fixture: the table below holds what they showed on 2026-12-05, and under it what this script could not show. Run it again when Claude Code changes how a pass hosts a workflow. It costs one agent that mostly waits, and about twelve minutes. The owner starts it: it needs a Claude Code account.
+
+Save this as `~/.claude/workflows/koujou-first-run.js` (a pass finds a saved workflow by its name, as it finds `koujou-wave`), and remove it afterwards:
+
+```js
+export const meta = {
+  name: 'koujou-first-run',
+  description: 'Throwaway: what a headless pass gives a workflow and its agents',
+  phases: [{ title: 'Probe', detail: 'one factory-builder runs six commands and returns what each printed' }],
+}
+const keys = ['cwd', 'env', 'allowed', 'denied', 'added', 'slept']
+const SHAPE = { type: 'object', required: keys, properties: Object.fromEntries(keys.map(k => [k, { type: 'string' }])) }
+const saw = await agent(`Run each command once, in this order, and nothing else. Return, for each, what it printed, or the refusal word for word.
+cwd: \`pwd\`
+env: \`printenv KOUJOU_FIRST_RUN\`
+allowed: \`git status --short --branch\`
+denied: \`whoami\`
+added: \`ls ${args.added}\`
+slept: \`sleep ${args.sleep}\`, twice, one after the other, each in the foreground with its time limit above that; answer "woke" when the second ends`,
+  { label: 'probe', phase: 'Probe', schema: SHAPE, agentType: 'factory-builder' })
+log(saw ? `probe: ${JSON.stringify(saw)}` : 'probe: the agent died')
+return saw
+```
+
+Then, from this checkout, give one pass what the loop gives a pass at the build step: `dontAsk`, the `Workflow` tool among its allow rules, an added directory, and no limit on the wait for a workflow.
+
+```bash
+work=$(mktemp -d) && bash tests/scenarios/demo-todo/setup.sh "$work" && cd "$work/todo"
+mkdir "$work/added" && touch "$work/added/proof"
+KOUJOU_FIRST_RUN=seen CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p \
+  'Call the saved workflow koujou-first-run once, with args {"added": "'"$work"'/added", "sleep": 330}. When it returns, print what it returned, then end with the line FIRST-RUN-OVER.' \
+  --permission-mode dontAsk --add-dir "$work/added" \
+  --allowedTools Workflow 'Bash(pwd)' 'Bash(printenv *)' 'Bash(git status *)' 'Bash(ls *)' 'Bash(sleep *)' \
+  --output-format json > "$work/pass.json"
+```
+
+The seven things it must show (`docs/design/architecture.md`, "What no run has shown yet"), each read from `$work/pass.json`:
+
+1. **The Workflow tool is allowed in a `claude -p` pass under `dontAsk`.** The result holds the probe's object. A pass that was refused the tool says so and holds none.
+2. **The pass outlives ten minutes with the wait limit at 0.** The agent sleeps eleven, in two commands because one command may not run past ten: `duration_ms` is over 660,000 and `slept` is `woke`. A pass that ended at ten minutes without the object did not get the variable.
+3. **The workflow's agents get the pass's allow rules, added directories and environment.** `allowed` is git's line (`## main`), and `denied` is a refusal, because no rule allows `whoami`; `added` is `proof`; `env` is `seen`; `cwd` is the fixture.
+4. **`agentType: 'factory-builder'` works with a schema.** What came back is an object with the six keys: not text, and not null (the result then says the agent died).
+5. **The session gets a turn after the workflow ends, and ends with its marker.** The result's last line is `FIRST-RUN-OVER`, after the object. A result with neither means a pass cannot run `koujou next` after a wave.
+6. **Whether the pass's cost includes its agents'.** Read `total_cost_usd` and `usage` against the session's own two turns (the call, the last line). If the agent's tokens are not in them, the loop's `session_log` and its daily dollar cap undercount every wave.
+7. **What the watchdog does to a builder inside one long silent command.** `sleep 330` is one command that prints nothing for five and a half minutes. `slept: woke` from the first agent means it was left alone; a restart shows as a pass well over twelve minutes; the agent died if the result says so. A builder's gate can be silent for as long.
+
+Record what each showed in the table below. A point that fails is repaired, and the run made again, before a wave runs unattended.
+
+| Date | 1 tool allowed | 2 past ten minutes | 3 rules, directories, environment | 4 builder with a schema | 5 a turn and a marker | 6 cost | 7 the watchdog |
+|---|---|---|---|---|---|---|---|
+| 2026-12-05 | allowed, by its saved name and by its path | a pass of 735 s returned its object | the agent had the pass's directory, environment, added directory and allow rules: a `touch` and a Write in the fixture were refused, a Write under an `Edit(...)` rule ran | an object with every key, where the type exists; a pass pointed at a checkout that is not the install was answered `agent type 'factory-builder' not found` (repaired the same day: the loop gives such a pass its types with `--agents`) | the marker came last, after the object | `total_cost_usd` includes the agents ($4.29 for that pass and its one agent); `subagent_stats` does not count them | a command silent for 330 s ran twice in a row and was left alone |
+
+Three of the script's lines could not show their point on 2026-12-05, and a second throwaway script showed it. `whoami` is not refused: under `dontAsk` a command that only reads runs without a rule, so the refusal was shown with a `touch` and a Write in the fixture, beside a Write that an `Edit(...)` rule allowed. `sleep 330` is refused by the Bash tool, which takes no standalone sleep, so the wait was a script that loops until its time is up. And `duration_ms` is not the pass's time (it read 10,559 for the pass of 735 s): time the command by the clock. The script and the command above still hold those three lines, and `tests/cli/test_p3-docs.sh` pins them: repair them together before the next run.
 
 ## Limits worth knowing
 

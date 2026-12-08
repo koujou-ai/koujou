@@ -22,10 +22,14 @@ import koujou_lib as lib  # noqa: E402
 
 SETTINGS = Path(".claude/settings.json")
 LOCAL = Path(".claude/settings.local.json")
+# The tool a session calls a saved workflow with (the wave at the build step, the panel at validate, the plan review).
+# `write` puts it in the project's allow-list; a project set up before the wave has none, so the loop also gives it to
+# every pass on its command line (headless), the way it gives every rule a settings file may lack.
+WAVE = "Workflow"
 # What a factory run needs: its tools, the tracker, git and GitHub, its own command, file edits in the repo and in
 # the task worktrees (default root ../.factory-worktrees), and read-only shell commands.
 BASE = [
-    "Read", "Glob", "Grep", "Agent", "Task", "SendMessage", "Skill", "TodoWrite",
+    "Read", "Glob", "Grep", "Agent", "Task", "SendMessage", "Skill", "TodoWrite", WAVE,
     "Edit(/**)", "Write(/**)",  # the task worktrees are allowed by the loop driver, by absolute path (--allowedTools)
     "Bash(git *)", "Bash(gh *)", "Bash(bd *)", "Bash(koujou *)",
     "Bash(ls *)", "Bash(cat *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(grep *)", "Bash(find *)",
@@ -64,8 +68,9 @@ def headless(project):
     the profile's commands as they read now (init wrote the settings before factory-setup filled the profile in, so a
     reviewer's test runs were refused), and, when the profile lives outside the project (a code repository nested in a
     workspace repository), that workspace's FACTORY.md, AGENTS.md and Docs map places: a project rule never reaches
-    them, so closing docs, the report and the retro stayed in a scratch folder."""
-    dirs, rules = [], profile_commands()
+    them, so closing docs, the report and the retro stayed in a scratch folder. Every pass gets the Workflow tool
+    here too: any step may call a saved workflow, and a pass goes on from the step it starts at."""
+    dirs, rules = [], profile_commands() + [WAVE]
     f = lib.profile_file()
     home = f.parent.resolve() if f else None
     if home and home != Path(project).resolve():
@@ -109,7 +114,11 @@ def untrusted():
             f"and accept the trust prompt, or set projects[\"{top}\"].hasTrustDialogAccepted to true in {cfg}")
 
 
-def check():
+def check(headless=False):
+    """The settings file parses and holds an allow-list, and Claude Code trusts the workspace. With `headless` (what
+    `koujou loop` asks before its first pass) trust is noted, not required: a pass is given this file with --settings,
+    and Claude Code counts rules given that way whether or not it trusts the workspace. A real run showed both halves:
+    the same file was ignored where it was only found in an untrusted project, and counted where it was passed."""
     s, err = load(SETTINGS)
     if err:
         return fail(err + " (run: koujou init)")
@@ -126,9 +135,12 @@ def check():
     if perms.get("defaultMode") == "bypassPermissions" or s.get("defaultMode") == "bypassPermissions":
         return fail(f"{SETTINGS} bypasses permissions; the factory never runs that way")
     why = untrusted()
-    if why:
+    if why and not headless:
         return fail(why)
     print(f"ok    {SETTINGS}: {len(allow)} allow rules")
+    if why:
+        print(f"  note  {why.split(', so ')[0]}: a loop pass is given this file with --settings, so its rules count; "
+              "a session you open here has them only once you accept the trust prompt")
     return 0
 
 
@@ -172,7 +184,7 @@ if __name__ == "__main__":
         why = untrusted()
         print(f"  note  {why}" if why else "  ok    Claude Code trusts this workspace")
         sys.exit(0)
-    if cmd not in ("write", "check"):
-        print("usage: koujou allowlist check")
+    if cmd not in ("write", "check") or sys.argv[2:] not in ([], ["--headless"]) or (cmd == "write" and sys.argv[2:]):
+        print("usage: koujou allowlist check [--headless]")
         sys.exit(2)
-    sys.exit(write() if cmd == "write" else check())
+    sys.exit(write() if cmd == "write" else check(headless="--headless" in sys.argv[2:]))

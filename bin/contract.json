@@ -10,6 +10,8 @@
   "security": 30
  },
  "default_box": 60,
+ "check_record_hours": 24,
+ "gate_timeout_minutes": 60,
  "done_stamp": {
   "builder": "built_at",
   "reviewer": "reviewed_at",

@@ -23,11 +23,11 @@ Steps 2 to 5 are one command, `koujou ship`, which reads the base, the gate, the
 ## 1. Check that it is ready
 
 - No child of the epic (or issue in the pass) is open except those labelled `factory:awaiting-merge`, `factory:deferred`, `factory:stuck` or `factory:one-way` (below); stuck ones are named in the PR as not included.
-- `report.md` exists and names the commit that was validated. If the branch has moved since, re-run the gate, and treat what was added as unreviewed: a `factory-reviewer` reads that diff (told there is no task, only "does this do what its commit says, and nothing else"), a `factory-security` agent too if it touches what a lens covers, and whatever user-visible behaviour it changed is validated again. Copy and wording changes count: on the second real pass two legal pages were edited after validation and reached production seen only by the gate. Say in the report what was added late and how it was checked.
+- `report.md` exists and names the commit that was validated. If the branch has moved since, treat what was added as unreviewed: a `factory-reviewer` reads that diff (told there is no task, only "does this do what its commit says, and nothing else"), a `factory-security` agent too if it touches what a lens covers, and whatever user-visible behaviour it changed is validated again. Copy and wording changes count: on the second real pass two legal pages were edited after validation and reached production seen only by the gate. Say in the report what was added late and how it was checked.
 - No `factory:one-way` bead of this epic or pass is open (`bd list --parent <epic> --label factory:one-way --status open`). If one is, the slice is held: `koujou ship` opens the pull request and stops; say in `pr.md` and to the user (`koujou notify`) what merging would do and that `koujou release <bead>` lets it go. A slice kept off the epic branch holds nothing: name it as not included.
 - Every prerequisite of this epic or pass is closed, or the user has said to ship without it. One that needs a production change is handled in step 1b.
 - `report.md` and `pr.md` describe the branch as it is now. Asks that have been answered since they were written come out of "waiting on you".
-- Fetch the base. If it has moved, bring the branch up to date (`git rebase origin/<base>`, or merge if the project's history style says so), resolve conflicts, and run the full gate again. A conflict in product code that is not mechanical goes to a builder, and the result to a reviewer, like any other change.
+- Fetch the base. If it has moved, bring the branch up to date (`git rebase origin/<base>`, or merge if the project's history style says so) and resolve conflicts. A conflict in product code that is not mechanical goes to a builder, and the result to a reviewer, like any other change.
 - The working tree is clean and nothing in the diff is a secret, a local env file or evidence too large to commit.
 
 ## 1b. Production changes the deploy does not make
@@ -51,7 +51,7 @@ From the epic worktree (or anywhere, with `--branch factory/<epic-id>`):
 koujou ship --title "<outcome, in the project's style>" --body-file <work-order>/pr.md --verify '<a check only the new build passes>'
 ```
 
-It runs the gate where the branch is checked out (the Fast gate for a Markdown-only diff), pushes, opens the pull request, and carries on through steps 3 to 5; `--dry-run` shows what it would do.
+It runs `koujou gate` where the branch is checked out (not on a tree its record shows passed; the Fast gate for a Markdown-only diff or Markdown-only commits since), pushes, opens the pull request, and carries on through steps 3 to 5; `--dry-run` shows what it would do.
 
 Write `pr.md` from the report: what changed for users, by requirement or issue; how it was verified (gate result, review counts, validator verdict, a security review's result if the user asked for one, where the evidence is); what is not included (deferred, stuck, waiting on the user); what merging will trigger (a deploy to which environment); how to roll back. Keep it short enough to be read.
 
