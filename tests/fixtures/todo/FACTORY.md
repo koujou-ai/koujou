@@ -13,10 +13,13 @@ Run from the repo root.
 | Install | none (no dependencies) |
 | Local services | none |
 | Gate | `npm run gate` (syntax check, then all unit tests) |
+| Task check | `npm test` (the unit and API tests: state in memory and a free port for each server, so it runs beside another builder's) |
 | Run locally | `PORT=<port> npm start` → `http://127.0.0.1:<port>` |
 | Worktree setup | none |
 | Deploy | none — local only |
 | Post-deploy smoke | `curl -s 127.0.0.1:<port>/health` returns `{"ok":true}` |
+
+- Gate files: `package.json`
 
 Known gaps in the gate: no linter beyond a syntax check; no browser tests (there is no page).
 
@@ -50,6 +53,9 @@ Start with `PORT=<port> npm start` and use `curl`. State is in memory; no accoun
 | Module | Exercise it through | Its state lives in | Cross-check, read-only | Access |
 |---|---|---|---|---|
 | todos (`src/store.js`, `src/server.js`) | the API: `/todos` with `curl` | memory only; nothing is stored outside the process | none possible | local: yes |
+| start-up (`src/main.js`) | `PORT=<port> npm start`, then `curl -s 127.0.0.1:<port>/health` | none: it reads `PORT` and keeps nothing | the line it prints: `todo listening on :<port>` | local: yes |
+| tests (`test/`) | `npm test`; one task's with the QA section's command | none: each test makes its own store, and `test/helpers.js` starts a server on a free port | the count `node --test` prints against Baseline | local: yes |
+| the gate and what git leaves out (`package.json`, `.gitignore`) | `npm run gate`; `npm start` for the start script | none | `npm run` lists the scripts; `git check-ignore -v .env` | local: yes |
 
 ## QA
 

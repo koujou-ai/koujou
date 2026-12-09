@@ -8,14 +8,15 @@ Koujou is a software factory for Claude Code: skills (`skills/factory-*`), worke
 |---|---|
 | `skills/` | The pipeline stages (`factory`, `factory-spec`, `-design`, `-plan`, `-run`, `-ship`, `-retro`, `-setup`, `-adopt`, `-new`, `-security-review`), `skills/factory-run/steps/` (build, validate, ship: a session reads the core `SKILL.md` and only the step it is on) and `skills/factory/reference/` (beads conventions, swarm protocol, blockers, UI basics, profile and AGENTS templates) |
 | `agents/` | The workers: builder, reviewer, security, tester, validator |
-| `bin/` | `koujou` (bash, which also holds `direct`, `ship` and `demo`) and its python helpers: accept, budget, converge, land, ready, spawned, status, tidy, times, wait, on `bin/koujou_lib.py` (the one reader of beads, times, `FACTORY.md` and the loop's parks: a helper never keeps its own copy). Standard library only. `bin/contract.json` is what koujou and the board must agree on (time boxes, stage stamps, labels, the budget formula and its cases); koujou-ui keeps a copy at `server/contract.json`, and each repository's tests fail when the two differ |
-| `tests/` | Tier 0 static checks, tier 1 CLI tests, tier 2–3 agent scenarios (`tests/README.md`) |
+| `bin/` | `koujou` (bash, which also holds `direct`, `ship` and `demo`) and its python helpers: accept, budget, close, converge, defer, gate, land, panel, plancheck, ready, spawned, status, tidy, times, wait, wave, on `bin/koujou_lib.py` (the one reader of beads, times, `FACTORY.md` and the loop's parks, the one writer of a run's record lists, `append_list`, and the one reader and writer of the check record: a helper never keeps its own copy). `koujou-plancheck.py` is `koujou plan-check`; `koujou-wave.py` and `koujou-panel.py` are every decision and every write of a build wave and of a panel, so that a workflow's agents only build and vote. Standard library only. `bin/contract.json` is what koujou and the board must agree on (time boxes, stage stamps, labels, the budget formula and its cases); koujou-ui keeps a copy at `server/contract.json`, and each repository's tests fail when the two differ |
+| `workflows/` | The Claude Code workflows a session or a headless pass hosts, each called by its `meta.name`: `koujou-wave.js` (the build wave: slots of builders that take a task from `koujou wave`, build it and hand it in), `koujou-panel.js` (three blind seats for a `factory:stuck` task) and `koujou-plan-review.js` (fresh agents read a plan before its approval). A script holds no plan and decides nothing: it cannot read a file or run a command, so everything true is asked of `koujou` by its agents |
+| `tests/` | Tier 0 static checks, tier 1 CLI tests (`tests/cli/test_*.sh`, one file an area; `tests/lib/workflow.mjs` runs a workflow script under Node with bash players for its agents, a need of the tests only), tier 2–3 agent scenarios (`tests/README.md`) |
 | `.claude/skills/factory-test` | The skill that runs those scenarios |
 | `CHANGELOG.md` | Every change to the factory, tied to the run that taught it, with its expected effect |
 | `LEARNINGS.md` | The lessons that held across runs, by theme |
 | `docs/design/loop-architecture.html` | The loop's architecture: processes, stores, the driver's cycle, the steps and the owner's touch points |
 
-`koujou link` symlinks `skills/*`, `agents/` and `bin/koujou` into `~/.claude` and `~/.local/bin`, so edits here are live in every session at once.
+`koujou link` symlinks `skills/*`, `agents/`, `workflows/*.js` and `bin/koujou` into `~/.claude` and `~/.local/bin`, so edits here are live in every session at once.
 
 ## Rules
 

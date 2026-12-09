@@ -1,9 +1,15 @@
 #!/bin/bash
+# <!-- protected: the guard itself -->
 # scripts/loosening-check.sh <base> <head>   run inside the factory repository
-# Does a change to the factory loosen it? Flags, one line each:
-#   - any line added or removed inside a protected section of a skill, worker or reference file
-#     (<!-- protected: <what> --> ... <!-- /protected -->: reviewer and validator rules, the gate, permissions,
-#     budgets, blockers, the one-way policy, this guard itself), markers included;
+# Does a change to the factory loosen it? It reads the skills, the worker and reference files, and the code the rules
+# have moved into: bin/koujou, the contract, bin/koujou_lib.py, the helpers that count and decide (budget, spawned,
+# converge, loop, land, gate, accept, next, plancheck, effects, wave, panel), bin/koujou-run, and this script. Flags,
+# one line each:
+#   - any line added or removed inside a protected section, markers included, also when its file is removed or moved
+#     (<!-- protected: <what> --> ... <!-- /protected -->, in code each marker a comment of its own: reviewer and
+#     validator rules, the gate, permissions, budgets, blockers, the one-way policy, the landing rules, the check
+#     record, the wave's rules, the panel's tally, and this guard itself, which is one section from its second line to
+#     its last);
 #   - fewer `koujou spawned` lines in a file than before (the factory spawning fewer agents);
 #   - a number lowered on a line about budgets, limits, time boxes or agent counts (same line, smaller number).
 # Exit 1 when anything is flagged (the change goes to the owner as a proposal), 0 when nothing is, 2 on bad use.
@@ -13,7 +19,9 @@ exec python3 - "$1" "$2" <<'PY'
 import re, subprocess, sys
 
 base, head = sys.argv[1:3]
-WATCHED = re.compile(r"^(skills/.*\.md|agents/.*\.md|bin/contract\.json|bin/koujou(-budget\.py|-spawned\.py|-converge\.py)?)$")
+WATCHED = re.compile(r"^(skills/.*\.md|agents/.*\.md|bin/contract\.json|bin/koujou_lib\.py|scripts/loosening-check\.sh"
+                     r"|bin/koujou(-run|-(budget|spawned|converge|loop|land|gate|accept|next|plancheck|effects|wave|panel)"
+                     r"\.py)?)$")
 OPEN, CLOSE = re.compile(r"<!--\s*protected:"), re.compile(r"<!--\s*/protected\s*-->")
 LIMIT = re.compile(r"budget|max_|time box|minutes|agents?\b|builders?|reviewers?|per task|at least|BOX", re.I)
 
@@ -55,7 +63,8 @@ def numbers(line):
 flags = []
 git("rev-parse", "--verify", base)
 git("rev-parse", "--verify", head)
-for path in git("diff", "--name-only", f"{base}", f"{head}").split():
+# --no-renames: a file moved away is listed under the name it had, as removed, and not only under its new one
+for path in git("diff", "--name-only", "--no-renames", base, head).split():
     if not WATCHED.match(path):
         continue
     old, new = show(base, path), show(head, path)
@@ -88,3 +97,4 @@ for f in flags:
 print(f"loosening check {base}..{head}: " + (f"{len(flags)} flagged; propose to the owner" if flags else "nothing flagged"))
 sys.exit(1 if flags else 0)
 PY
+# <!-- /protected -->
