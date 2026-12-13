@@ -7,7 +7,8 @@ stayed open, another merged and stayed open two days, and the owner had to ask f
 
   1. an open or in-progress bead whose id is in a commit on the base branch of the code repository
   2. an open or in-progress epic whose children are all closed
-  3. an in-progress bead with no lease (expired, or never held) and no live agent
+  3. an in-progress bead with no lease (expired, or never held) and no live agent, unless its epic's wave holds it;
+     one claimed by an older wave is given again by the next wave, not unclaimed
   4. a set labelled factory:awaiting-merge whose pull request (factory/<epic> or factory/pass-<n>) has merged, when gh works
   5. a bead with covered_by=<task> whose covering task is closed
 
@@ -64,7 +65,7 @@ def live_agent(meta):
     return False
 
 
-from koujou_lib import main_worktree, profile_base, top as git_top  # noqa: E402
+from koujou_lib import main_worktree, meta, profile_base, top as git_top  # noqa: E402
 
 
 def commits(repo, base):
@@ -147,13 +148,23 @@ def main(args):
             continue
         if live_agent(d.get("metadata") or {}):
             continue
+        # A wave holds its tasks by the wave id, with no agent_live and no lease: one claimed under the epic's wave is
+        # being built, reviewed or landed, and unclaiming it would fail its builder's report and give it out twice.
+        epic = parent.get(d["id"])
+        wave = str(meta(d).get("wave") or "")
+        if wave and epic and wave == str(meta(by_id.get(epic)).get("wave") or ""):
+            continue
         lease = when(d.get("lease_expires_at") or "")
         if lease and lease > now:
             continue
         since = lease or when(d.get("started_at") or d.get("updated_at") or "")
         why = f"in progress, lease expired {ago(lease)} ago" if lease else \
             "in progress with no lease" + (f" for {ago(since)}" if since else "")
-        flag(d["id"], why + ", no live agent", f"bd update {d['id']} --status open --assignee ''")
+        if wave and epic:   # an orphan: a wave gives it again with its worktree and branch, which an unclaim would strand
+            flag(d["id"], f"{why}, claimed by {wave}, which is not the wave of {epic}",
+                 f"koujou wave args {epic} (the wave it starts takes the task up again; not while a wave runs)")
+        else:
+            flag(d["id"], why + ", no live agent", f"bd update {d['id']} --status open --assignee ''")
 
     # 4. awaiting-merge sets whose pull request merged
     sets = {}

@@ -7,7 +7,8 @@ a pass that died would leave such a field stale. One `bd export` read.
                      makes the change itself and ships it (koujou ship); done once shipped
   awaiting-approval  no `plan_approved_at` (koujou approve)
   blocked            nothing can be built: every remaining task sits behind a gate, a needs-user or a stuck bead
-                     (or a gate on the epic itself, or a fix loop that has stopped converging)
+                     (or a gate on the epic itself, or a fix loop that has stopped converging); or validated, its pull
+                     request waits for a person (pr_waits_for, stamped by koujou ship) and is not merged
   wave               tasks ready, or in flight with no live agent to finish them
   validate           every task landed; no `validated_at`, or a fix landed after it (the final check)
   fix                open fix-now bugs after a validation round (triage recorded by `koujou converge --record`)
@@ -71,6 +72,44 @@ def approved(holder, tasks, sel):
     return sel.startswith("factory:pass-") and any(meta(d).get("plan_approved_at") for d in tasks)
 
 
+def one_way(issues, i):
+    d = issues.get(i)
+    return d is not None and "factory:one-way" in labels(d)
+
+
+def standing(issues, members):
+    """(tasks, remaining, ready, flight, live, held) of a run's members: its planned tasks, those not finished, those
+    that can start, those in flight with no live agent, those with one, and what holds the rest (gates, asks, stuck
+    tasks, one-way holds). koujou defer reads the run through this too, so the two never disagree on what can be built."""
+    tasks = [d for d in members if d.get("issue_type") not in ("epic", "gate") and "factory:run" not in labels(d)
+             and not labels(d) & OUT and not covered(d)]
+    remaining = [d for d in tasks if not finished(d)]
+    ids = {t["id"] for t in remaining}
+    ready, flight, live, held = [], [], [], set()
+    for d in remaining:
+        open_blockers = [b for b in deps(d, "blocks") if not finished(issues.get(b))]
+        if labels(d) & HELD:
+            held.add(d["id"])
+            continue
+        if d.get("status") == "in_progress":
+            if open_blockers and all(one_way(issues, b) for b in open_blockers) and meta(d).get("built_at"):
+                held.update(open_blockers)   # built; only its merge waits on the one-way release
+                continue
+            (live if SP.live_agents(meta(d)) else flight).append(d["id"])
+            continue
+        if d.get("status") != "open":
+            held.add(d["id"])          # blocked / deferred by beads' own status
+            continue
+        if [b for b in open_blockers if not one_way(issues, b)]:
+            for b in open_blockers:
+                bd_ = issues.get(b)
+                if bd_ is None or bd_.get("issue_type") == "gate" or labels(bd_) & HELD or b not in ids:
+                    held.add(b)
+            continue
+        ready.append(d["id"])
+    return tasks, remaining, ready, flight, live, held
+
+
 def underlying(issues, sel):
     holder, members = run_of(issues, sel)
     hm = meta(holder) if holder else {}
@@ -98,38 +137,9 @@ def underlying(issues, sel):
     if gates_on_epic:
         return res("blocked", "the epic itself is behind " + ", ".join(gates_on_epic), blocked_by=gates_on_epic)
 
-    tasks = [d for d in members if d.get("issue_type") not in ("epic", "gate") and "factory:run" not in labels(d)
-             and not labels(d) & OUT and not covered(d)]
+    tasks, remaining, ready, flight, live, held = standing(issues, members)
     if not tasks:
         return res("blocked", "no tasks planned under it", blocked_by=[sel])
-    remaining = [d for d in tasks if not finished(d)]
-
-    def one_way(i):
-        d = issues.get(i)
-        return d is not None and "factory:one-way" in labels(d)
-
-    ready, flight, live, held = [], [], [], set()
-    for d in remaining:
-        open_blockers = [b for b in deps(d, "blocks") if not finished(issues.get(b))]
-        if labels(d) & HELD:
-            held.add(d["id"])
-            continue
-        if d.get("status") == "in_progress":
-            if open_blockers and all(one_way(b) for b in open_blockers) and meta(d).get("built_at"):
-                held.update(open_blockers)   # built; only its merge waits on the one-way release
-                continue
-            (live if SP.live_agents(meta(d)) else flight).append(d["id"])
-            continue
-        if d.get("status") != "open":
-            held.add(d["id"])          # blocked / deferred by beads' own status
-            continue
-        if [b for b in open_blockers if not one_way(b)]:
-            for b in open_blockers:
-                bd_ = issues.get(b)
-                if bd_ is None or bd_.get("issue_type") == "gate" or labels(bd_) & HELD or b not in {t["id"] for t in remaining}:
-                    held.add(b)
-            continue
-        ready.append(d["id"])
 
     validator_runs = sum(1 for e in SP.agent_log(hm) if e.get("role") == "validator")
     rounds = [num(x) for x in str(hm.get("round_open") or "").split(",") if x.strip()]
@@ -156,6 +166,13 @@ def underlying(issues, sel):
     if not v or (last_fix and last_fix > v):
         why = "every task landed; no validated_at" if not v else "a fix landed after the last validation"
         return res("validate", why + ("; the validator is live" if "validator" in live_roles else ""))
+    waits = str(hm.get("pr_waits_for") or "")
+    # koujou ship stopped at the pull request for a person; a session at ship could only open it again. A one-way hold
+    # ends with its release (koujou release closes the bead), a merge by the user or a review with pr_merged_at.
+    if waits and (waits != "one-way hold" or any("factory:one-way" in labels(d) and d.get("status") == "open" for d in members)):
+        until = "the hold is released (koujou release)" if waits == "one-way hold" else "it is merged (pr_merged_at)"
+        return res("blocked", f"the pull request {hm.get('pr') or '(no url)'} waits for a person ({waits}): ship again once {until}",
+                   blocked_by=[holder["id"]])
     merged = branch_merged(sel if not sel.startswith("factory:") else sel.split(":", 1)[1])
     return res("ship", "validated; no pr_merged_at or shipped_at"
                + ("; the branch is merged already: finish factory-ship (stamp, close)" if merged else ""))

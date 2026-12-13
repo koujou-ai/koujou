@@ -2,11 +2,20 @@
 # koujou — the software factory's command line.
 #   koujou init        set up the current project: beads, AGENTS.md, CLAUDE.md, FACTORY.md
 #   koujou doctor      check the installation and the current project (warns where FACTORY.md has gone stale)
-#   koujou accept <task-id>... | --parent <epic-id> | --label <label>   run tasks' acceptance tests
+#   koujou accept <task-id>... | --parent <epic-id> | --label <label> [--fresh]   run tasks' acceptance tests (--parent, --label: a command that passed on this tree is not run again; --fresh runs every one)
 #   koujou accept --red <task-id> --base <ref>   prove the task's tests fail without its change
-#   koujou land [-C <epic worktree>] <task-id>...   in the epic worktree: rebase each finished task branch, re-run its checks (accept, --red, the Fast gate), merge it, stamp it, tell the siblings; a branch that fails is returned, not merged
+#   koujou land [-C <epic worktree>] [--fresh] <task-id>...   in the epic worktree: rebase each finished task branch, re-run its checks (accept, --red, the Fast gate), merge it, stamp it, tell the siblings; a branch that fails is returned, not merged (a check that passed on the rebased tree is not run again; --fresh runs every one)
 #   koujou times <epic-id> | --label <label>   where a run's time went, read from beads
+#   koujou gate [--fast] [--who <name>] [--yield] [--fresh]   run the profile's gate (--fast: its Fast gate) in this worktree, show its output, exit with its status and log the run on its epic (who: --who, else KOUJOU_ROLE, else session);
+#                      a gate that passed on this tree is not run again (--fresh runs it), and a run with --yield gives way to every gate that waits for the suite lock
+#   koujou close <task>... [--reason <text>] [--awaiting-merge]   close each task (or label it factory:awaiting-merge), remove its worktree and branch once it is on the epic branch, stamp ready_at on each task it made ready
+#   koujou defer <epic> | --label factory:pass-<n>   move out, as factory:deferred, each unbuilt task that waits only behind an open gate or a factory:needs-user bead, when nothing else of the epic is left to build
 #   koujou ready <epic-id> | --label <label>   tasks that can start now (landed tasks awaiting merge count as done)
+#   koujou wave args <epic> [--slots N] | take <epic> --wave <id> | report <task> --status done|blocked [--note <text>] | report <task> --verdict pass|fail [--note <text>]
+#                      the build wave, for a workflow whose agents only build: args starts a wave (its id and slots, as JSON); take claims a ready task whose lane
+#                      meets none in flight and makes its worktree (or says wait, done, stop); report lands and closes it by code (or says returned, stuck, hold, blocked)
+#   koujou panel open <task> --question <text> [--choices retry,set-aside] | vote <panel> --seat <n> --choice <choice> --reason <text> | tally <panel>
+#                      three seats, blind to each other, decide what becomes of a factory:stuck task; tally applies what two of them share, else sets the task aside
 #   koujou board start|stop|install|tui|add <path>   the live kanban (koujou-ui, a separate package)
 #   koujou status [<epic-id> | --label <label>]   one screen: runs, budget, live agents past their box, asks, strays
 #   koujou tidy [--repo <code repo>] [--base <branch>]   beads that look stale (shipped, done, abandoned), with the command that fixes each; changes nothing
@@ -26,14 +35,16 @@
 #   koujou ship [--branch <b>] [--title <t>] [--body-file <f>] [--bead <id>] [--deploy] [--verify '<cmd>']... [--verify-for <min>] [--no-gate] [--dry-run]
 #                      a Direct change, epic or pass: gate (the Fast gate for a Markdown-only diff), push, pull request, checks, merge at the checked commit, delete the branch, deploy (or watch its CI run), verify it is live
 #   koujou stamp <id> <key>...     set each metadata key to the current UTC time (built_at, merged_at…), for passes that may not use $(…)
-#   koujou approve <epic> [--note <text>]   the plan is approved: stamps plan_approved_at, marks the work order approved, lifts an approval gate
+#   koujou plan-check <epic> | --label factory:pass-<n>   refuse a plan a run would later fail on: an acceptance command that does not run, a criterion with no task, a task with no lane,
+#                      lanes that can match one file with neither dependency nor shares, a qa task that covers nothing, a lane with no Test map row, a prerequisite not settled (exit 1)
+#   koujou approve <epic> [--note <text>]   the plan is approved: once koujou plan-check passes it (a refused plan is not stamped), stamps plan_approved_at, marks the work order approved, lifts an approval gate
 #   koujou supply <bead> [--note <where>]   a factory:needs-user input is in place (never the secret itself): resolves its gate, closes it
 #   koujou release <bead> [--note <text>]   a factory:one-way hold may merge: resolves its gate, closes it
 #   koujou notify "<title>" "<message>"   tell the owner: macOS notification where available (not with KOUJOU_NOTIFY=log), always ${KOUJOU_STATE:-~/.koujou}/notifications.log
 #   koujou demo <dir> [<prefix>]   seed a throwaway beads project (epics, a blocked task, a live agent, an ask) for validation and screenshots
-#   koujou allowlist check   the project's .claude/settings.json parses and has a permissions allow-list (koujou init writes it), and Claude Code trusts the project
+#   koujou allowlist check [--headless]   the project's .claude/settings.json parses and has a permissions allow-list (koujou init writes it), and Claude Code trusts the project; --headless, what the loop asks, only notes a project that is not trusted: a pass is given the file with --settings
 #   koujou update [--force]   pull the latest factory and relink; refuses while any project has an epic in progress
-#   koujou link        (re)link skills, agents and this command into ~/.claude and ~/.local/bin
+#   koujou link        (re)link skills, agents, workflows (workflows/*.js, into ~/.claude/workflows) and this command into ~/.claude and ~/.local/bin
 #   koujou uninstall   remove the links (beads and your projects are left alone)
 set -euo pipefail
 
@@ -55,9 +66,11 @@ link_one() { # never replaces a real file or directory
 }
 
 cmd_link() {
-  mkdir -p "$SKILLS" "$(dirname "$AGENTS")" "$BIN"
+  local workflows="$HOME/.claude/workflows" f   # where Claude Code finds a personal workflow by its meta.name
+  mkdir -p "$SKILLS" "$(dirname "$AGENTS")" "$BIN" "$workflows"
   for d in "$SRC"/skills/*/; do link_one "${d%/}" "$SKILLS/$(basename "$d")"; done
   link_one "$SRC/agents" "$AGENTS"
+  for f in "$SRC"/workflows/*.js; do if [[ -e "$f" ]]; then link_one "$f" "$workflows/$(basename "$f")"; fi; done
   link_one "$SRC/bin/koujou" "$BIN/koujou"
   if [[ -L "$BIN/factory" ]]; then rm "$BIN/factory"; fi   # name used before the rename
   case ":$PATH:" in *":$BIN:"*) ;; *) say "  note  $BIN is not on your PATH; add it, or call $SRC/bin/koujou directly";; esac
@@ -73,6 +86,7 @@ MSG
 
 cmd_uninstall() {
   for d in "$SRC"/skills/*/; do l="$SKILLS/$(basename "$d")"; if [[ -L "$l" ]]; then rm "$l"; say "  removed $l"; fi; done
+  for f in "$SRC"/workflows/*.js; do l="$HOME/.claude/workflows/$(basename "$f")"; if [[ -L "$l" ]]; then rm "$l"; say "  removed $l"; fi; done
   for l in "$AGENTS" "$BIN/koujou"; do if [[ -L "$l" ]]; then rm "$l"; say "  removed $l"; fi; done
   say "Links removed. The checkout at $SRC and beads are untouched."
 }
@@ -125,9 +139,30 @@ agents_block() { # the managed block, extracted from the template so there is on
     "$SRC/skills/factory/reference/agents-template.md"
 }
 
+hook_not_script() { # hook_not_script <dir>: the first hook in <dir> git would run that is not a script (no #! at its start), or fail
+  local f
+  [[ -d "$1" ]] || return 1
+  for f in "$1"/*; do
+    [[ -f "$f" && -x "$f" && "${f##*/}" != *.* ]] || continue   # a name with a dot (.sample, bd's .backup) is never run
+    [[ "$(head -c2 "$f" 2>/dev/null | LC_ALL=C tr -d '\0')" == '#!' ]] || { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+
+# bd init copies the hooks on git's hooks path into .beads/hooks and appends its own text to each. A hook that is a
+# binary (a company's commit scanner on a global or system hooks path) no longer runs then, and every commit in the
+# repository fails with "cannot execute binary file": so with such a hook, bd's hooks are skipped and the machine's kept.
+binary_hook() { # binary_hook: in a repository, the first hook on the hooks path it sees that is not a script, or fail
+  local hooks
+  hooks="$(git config --type=path --get core.hooksPath 2>/dev/null || true)"
+  [[ -n "$hooks" ]] || return 1
+  [[ "$hooks" == /* ]] || hooks="$(git rev-parse --show-toplevel)/$hooks"
+  hook_not_script "$hooks"
+}
+
 cmd_init() {
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed. Run the koujou installer first."; exit 1; }
-  local name prefix
+  local name prefix binhook skiphooks=""
   name="$(basename "$PWD")"
 
   # git
@@ -140,8 +175,10 @@ cmd_init() {
     prefix="${1:-$(printf '%s' "$name" | tr -cd '[:alpha:]' | tr '[:upper:]' '[:lower:]' | cut -c1-3)}"
     # --skip-agents: without it bd also writes .agents/, .codex/, .cursor/ and two beads blocks into AGENTS.md
     # (one says "do not commit", against builders that commit on task branches); the factory block covers beads.
-    bd init --non-interactive --skip-agents --prefix "${prefix:-fx}" >/dev/null 2>&1
+    if binhook="$(binary_hook)"; then skiphooks=--skip-hooks; fi
+    bd init --non-interactive --skip-agents --prefix "${prefix:-fx}" $skiphooks >/dev/null 2>&1
     say "  new   .beads/ (issue prefix: ${prefix:-fx})"
+    [[ -z "$skiphooks" ]] || say "  kept  git hooks in ${binhook%/*} as they are (${binhook##*/} is not a script, so bd adds none of its own)"
     # bd commits its own files with whatever identity git has here, often the global one: say which, so a project
     # with its own identity (a noreply address on a public repo) can amend it before anything is pushed.
     if [[ "$(git log -1 --format=%s 2>/dev/null)" == "bd init"* ]]; then
@@ -370,9 +407,12 @@ cmd_stamp() { # koujou stamp <id> <key>...: each key = now, so a headless pass (
   say "$id: $* = $t"
 }
 
-cmd_approve() { # the plan package is approved: stamp the epic, mark the work order approved, lift an approval gate
+cmd_approve() { # the plan package is approved: check it by code, then stamp the epic, mark the work order approved, lift an approval gate
   command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }
   local id note r; owner_args "$@" || { r=$?; [[ $r == 2 ]] && say "usage: koujou approve <epic> [--note <text>]"; exit $r; }
+  # What a run would fail on because of the plan itself is refused here, while the plan can still be changed: a refused
+  # plan gets no stamp, its documents stay as they are and its approval gate stays shut.
+  python3 "$SRC/bin/koujou-plancheck.py" "$id" || { say "not approved: $id (put the plan right, then: koujou approve $id)"; exit 1; }
   bd update "$id" --set-metadata plan_approved_at="$(now)" ${note:+--append-notes "approved: $note"} >/dev/null
   say "approved $id"
   local spec dir f top wt changed=(); spec="$(bead_field "$id" spec)"; top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
@@ -396,7 +436,7 @@ cmd_approve() { # the plan package is approved: stamp the epic, mark the work or
 
 loop_hint() { # after an answer: a loop waiting on this project picks it up; with none running, say how to start one (kj-5ch)
   local pid; if pid="$(python3 "$SRC/bin/koujou-loop.py" running 2>/dev/null)"; then say "the loop (pid $pid) picks this up within a minute"
-  else say "no loop is running for this project: koujou loop start ${1:+--epic $1}${1:---queue}"; fi
+  else local what="${1:+--epic $1}"; say "no loop is running for this project: koujou loop start ${what:---queue}"; fi   # ${1:---queue} after ${1:+…} printed the epic twice
 }
 bead_parent() { bd show "$1" --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d.get("parent") or "")' 2>/dev/null || true; }
 
@@ -484,11 +524,13 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { say "no local branch $branch"; exit 1; }
   # A Markdown-only diff runs the profile's Fast gate, where it has one: the full gate tests code that did not change
   # (a README edit on koujou waited 10 minutes on its CLI suite). CI still runs the rest on the pull request.
-  local fast changed against="$base"; fast="$(profile_cell 'Fast gate' "$profile")"
+  local fast changed against="$base" gate_args=(--who ship); fast="$(profile_cell 'Fast gate' "$profile")"
   if [[ -n "$fast" && -n "$gate" ]]; then
     git rev-parse -q --verify "refs/heads/$base" >/dev/null || against="origin/$base"
-    changed="$(git diff --name-only "$against...$branch" 2>/dev/null || true)"
-    if [[ -n "$changed" ]] && ! grep -qviE '\.(md|markdown)$' <<<"$changed"; then gate="$fast"; say "Markdown-only diff against $base: the fast gate"; fi
+    # --no-renames, as the gate's own walk: a rename is the file it takes away and the file it adds, so a code file
+    # renamed to a Markdown name is no Markdown-only diff.
+    changed="$(git diff --name-only --no-renames "$against...$branch" 2>/dev/null || true)"
+    if [[ -n "$changed" ]] && ! grep -qviE '\.(md|markdown)$' <<<"$changed"; then gate="$fast"; gate_args+=(--fast); say "Markdown-only diff against $base: the fast gate"; fi
   fi
   # The checkout that holds the branch (this one, or an epic worktree): the gate runs there and it must be clean.
   tree="$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '/^worktree /{ w = substr($0, 10) } $0 == "branch " b { print w; exit }')"
@@ -500,8 +542,40 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   title="${title:-$(git log -1 --format=%s "$branch")}"
   local by_user=0; [[ "$merges" == *"Merge: user"* ]] && by_user=1
   # An open factory:one-way decision of the epic or pass holds its merge until the owner runs koujou release (blockers.md).
-  local held=""; [[ "$branch" == factory/* ]] && command -v bd >/dev/null 2>&1 && held="$(bd list --parent "${branch#factory/}" --label factory:one-way --status open --json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(x["id"] for x in json.load(sys.stdin)))' 2>/dev/null || true)"
+  # An epic's beads are its children; a pass's carry its label, factory:pass-<n>, and are no bead's children.
+  local held="" hold_of=(); case "$branch" in factory/pass-*) hold_of=(--label "factory:${branch#factory/}");; factory/*) hold_of=(--parent "${branch#factory/}");; esac
+  [[ ${#hold_of[@]} -gt 0 ]] && command -v bd >/dev/null 2>&1 && held="$(bd list "${hold_of[@]}" --label factory:one-way --status open --json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(x["id"] for x in json.load(sys.stdin)))' 2>/dev/null || true)"
   local hold_msg="held: one-way decision $held is open, so $branch is not merged; it may merge after: koujou release <bead>"
+  # A profile that names a human reviewer: the repository refuses the merge until they approve, so ship stops once the
+  # pull request is open, as for Merge: user, instead of trying a merge that fails.
+  local review; review="$(sed -n 's/^- Required human review\( on pull requests\)\{0,1\}:[[:space:]]*//p' "$profile" | head -1 | tr -d '`')"
+  review="${review%.}"; if [[ "$review" == "<"* ]] || grep -qiE '^none([^[:alpha:]]|$)' <<<"$review"; then review=""; fi   # <none | who>: not filled in
+  local review_msg="the profile requires a human review ($review): stopping here; it may merge once they approve"
+  # Each stop for a person after the pull request opens is stamped on the run (the epic of factory/<epic>, the run
+  # record of factory/pass-<n>), so koujou next answers blocked with the reason instead of another session at ship.
+  # A ship run again after its wait keeps the time the pull request was first opened.
+  ship_waits() { # ship_waits <url> <reason>
+    [[ "$branch" == factory/* ]] && command -v bd >/dev/null 2>&1 || return 0
+    local found run opened; found="$(PYTHONPATH="$SRC/bin" python3 -c 'import sys, koujou_lib as l
+b = sys.argv[1]; issues = l.export(strict=False); d = issues.get(b[len("factory/"):]) or {}
+run = l.holder_of(b, issues) if b.startswith("factory/pass-") else d.get("id") if d.get("issue_type") == "epic" else None
+m = l.meta(issues.get(run)) if run else {}
+print(run or "", m.get("pr_opened_at") or "" if m.get("pr") == sys.argv[2] else "")' "$branch" "$1" 2>/dev/null || true)"
+    run="${found%% *}"; opened="${found#* }"; [[ -n "$run" ]] || return 0
+    bd update "$run" --set-metadata "pr=$1" --set-metadata "pr_opened_at=${opened:-$(now)}" --set-metadata "pr_waits_for=$2" >/dev/null 2>&1 || say "could not record the wait on $run"
+  }
+  # A ship that stopped for a person is run again once the wait is over: it takes up the pull request it opened, since
+  # a second gh pr create fails and would end the command, and a review that has since been given lets it go on.
+  ship_open_pr() { # the URL of the open pull request of the branch into the base, or nothing
+    gh pr list --head "$branch" --base "$base" --state open --json url 2>/dev/null | python3 -c 'import json,sys
+try: print(json.load(sys.stdin)[0]["url"])
+except (ValueError, LookupError, TypeError): pass' 2>/dev/null || true
+  }
+  ship_approved() { # ship_approved <url>: the pull request's review decision is APPROVED
+    gh pr view "$1" --json reviewDecision 2>/dev/null | python3 -c 'import json,sys
+try: sys.exit(json.load(sys.stdin).get("reviewDecision") != "APPROVED")
+except (ValueError, AttributeError): sys.exit(1)' 2>/dev/null
+  }
   # No remote (the profile's Push says never, or its Integration is a local merge): the branch is merged into the base
   # in the main checkout, as factory-ship's table says, instead of pushed (seen in the demo). The Push value itself must
   # say so: "origin (…). Task branches are never pushed." names a remote.
@@ -520,9 +594,15 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   if [[ $dry == 1 ]]; then
     [[ $gated == 1 && -n "$gate" ]] && say "would: run the gate: $gate"
     say "would: push $branch"
-    say "would: open a pull request into $base: $title${body_file:+ (body: $body_file)}"
+    local open_pr=""; command -v gh >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1 && open_pr="$(ship_open_pr)"   # reads only
+    if [[ -n "$open_pr" ]]; then say "would: use the pull request already open into $base, and open none: $open_pr"
+    else say "would: open a pull request into $base: $title${body_file:+ (body: $body_file)}"; fi
     if [[ $by_user == 1 ]]; then say "would: stop there (the profile says the user merges)"; return 0; fi
     if [[ -n "$held" ]]; then say "would: stop there ($hold_msg)"; return 0; fi
+    if [[ -n "$review" ]]; then
+      if [[ -n "$open_pr" ]] && ship_approved "$open_pr"; then say "would: go on, the required review ($review) is approved"
+      else say "would: stop there ($review_msg)"; return 0; fi
+    fi
     say "would: wait for its checks, merge it (--$method) at the commit they passed on, and delete the remote branch"
     [[ -n "$bead" ]] && say "would: close $bead with the pull request"
     if [[ -n "$ci" ]]; then say "would: watch the deploy run the merge starts on $base${workflow:+ ($workflow)}"; fi
@@ -530,10 +610,13 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
     [[ ${#verify[@]} -gt 0 ]] && say "would: verify until it passes, for up to $verify_for min: ${verify[*]}"
     return 0
   fi
+  # The gate's command prints to a log nobody ships for; what the gate itself says goes to stderr and is the owner's to
+  # read: that the record spared the run, that the Fast gate ran in its place, that it waits for the suite lock and
+  # who holds it. So only its stdout is dropped, here and where the branch is pushed.
   if [[ $local_merge == 1 || $handover == 1 ]]; then
     if [[ $gated == 1 && -n "$gate" ]]; then
       say "gate: $gate"
-      (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not merged (run it to see why: $gate)"; exit 1; }
+      (cd "$tree" && "$SRC/bin/koujou" gate "${gate_args[@]}") >/dev/null || { say "the gate is red: not merged (run it to see why: $gate)"; exit 1; }
     fi
     if [[ $handover == 1 ]]; then say "the profile says the branch is handed over: $branch is ready, not merged"; return 0; fi
     if [[ -n "$held" ]]; then say "$hold_msg"; return 0; fi
@@ -551,19 +634,24 @@ cmd_ship() { # a branch (a Direct change, an epic or a pass): push, pull request
   # committed) stops the ship too, because what would be merged is not what the gate just made.
   if [[ $gated == 1 && -n "$gate" ]]; then
     say "gate: $gate"
-    (cd "$tree" && bash -c "$gate") >/dev/null 2>&1 || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
+    (cd "$tree" && "$SRC/bin/koujou" gate "${gate_args[@]}") >/dev/null || { say "the gate is red: not shipped (run it to see why: $gate)"; exit 1; }
     [[ -z "$(git -C "$tree" status --porcelain --untracked-files=no)" ]] || { say "the gate changed tracked files (a build output not committed?): commit them, then ship"; exit 1; }
   fi
   git push -q -u origin "$branch"
   sha="$(git rev-parse "refs/heads/$branch")"
-  local url body; if [[ -n "$body_file" ]]; then body=(--body-file "$body_file"); else body=(--body "$(git log --format='- %s%n%n%b' "origin/$base..$sha")"); fi
-  # A run stopped after the pull request opened (a red check, a wait that ran out) is run again: take that pull
-  # request up, since gh pr create refuses a branch that already has one (kj-dea).
-  url="$(gh pr list --head "$branch" --base "$base" --state open --json url --jq '.[0].url' 2>/dev/null || true)"
-  if [[ -n "$url" ]]; then say "pull request (already open): $url"
-  else url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"; say "pull request: $url"; fi
-  if [[ $by_user == 1 ]]; then say "the profile says the user merges: stopping here"; return 0; fi
-  if [[ -n "$held" ]]; then say "$hold_msg"; return 0; fi
+  local url body; url="$(ship_open_pr)"
+  if [[ -n "$url" ]]; then say "pull request: $url (already open: none opened)"
+  else
+    if [[ -n "$body_file" ]]; then body=(--body-file "$body_file"); else body=(--body "$(git log --format='- %s%n%n%b' "origin/$base..$sha")"); fi
+    url="$(gh pr create --base "$base" --head "$branch" --title "$title" "${body[@]}" | tail -1)"
+    say "pull request: $url"
+  fi
+  if [[ $by_user == 1 ]]; then say "the profile says the user merges: stopping here"; ship_waits "$url" "merge: user"; return 0; fi
+  if [[ -n "$held" ]]; then say "$hold_msg"; ship_waits "$url" "one-way hold"; return 0; fi
+  if [[ -n "$review" ]]; then
+    if ship_approved "$url"; then say "the required review ($review) is approved: going on"
+    else say "$review_msg"; ship_waits "$url" "required review"; return 0; fi
+  fi
   # Checks, where the repository has any: a red one stops the ship. Just after the pull request opens its checks may
   # not be registered yet, so a branch that has workflows waits for them to appear before taking "none" for an answer.
   # A branch whose workflows run on pull requests must show a check before it merges: an empty list after the wait is
@@ -611,7 +699,9 @@ cmd_demo() { # a throwaway beads project that looks like real work, for validati
   [[ -n "$dir" ]] || { say "usage: koujou demo <dir> [<prefix>]"; exit 2; }
   if [[ -e "$dir" && -n "$(ls -A "$dir" 2>/dev/null)" ]]; then say "$dir is not empty: give a new or empty folder"; exit 1; fi
   mkdir -p "$dir" && cd "$dir"
-  git init -q && bd init --non-interactive --skip-agents --prefix "$prefix" >/dev/null 2>&1
+  local skiphooks=""
+  git init -q && { ! binary_hook >/dev/null || skiphooks=--skip-hooks; } &&   # see binary_hook
+    bd init --non-interactive --skip-agents --prefix "$prefix" $skiphooks >/dev/null 2>&1
   export BEADS_ACTOR="${BEADS_ACTOR:-demo}"
   local t; t="$(now)"
   mk() { bd create "$@" --silent; }
@@ -702,6 +792,21 @@ profile_lint() { # a profile gone stale against the factory's rules: warnings wi
   done < <(grep -nE '^\| (Deploy|Watch a deploy|Post-deploy smoke) \|' "$f" || true)
 }
 
+profile_notes() { # what a profile may name and this one does not, with what that costs. Nothing in it is wrong, so a note: never a failure, and a current profile still passes with no warning
+  local f="$1" task
+  # The Task check row counts when it holds a command, as profile_cell reads one: not "none", not the template's
+  # `<optional: …>`. Without it a builder's `koujou gate` is the full gate, and one suite runs at a time on the machine.
+  task="$(profile_cell 'Task check' "$f" first)"
+  if [[ -z "$task" || "$task" == "<"* ]]; then
+    say "  note  $f names no Task check, so each builder runs the full gate, one at a time. Add a Task check row to Commands: the tests one task's change can break, safe to run beside another builder's"
+  fi
+  # A gate file counts when it is in backticks, as koujou land reads the line, and is not a placeholder. Without one
+  # the profile itself is all of the gate that koujou land keeps a task from changing outside its lane.
+  if ! grep -m1 '^- Gate files:' "$f" | awk -F'`' '{ for (i = 2; i <= NF; i += 2) if ($i != "" && $i !~ /^</) found = 1 } END { exit !found }'; then
+    say "  note  $f lists no Gate files, so a task can change what the gate runs outside its lane and still land. Add under Commands, each in backticks: - Gate files: \`<path or glob>\`, \`<...>\` (the gate's scripts, test and lint configuration, CI workflow)"
+  fi
+}
+
 cmd_doctor() {
   PROBLEMS=0
   say "Installation"
@@ -712,6 +817,11 @@ cmd_doctor() {
   if [[ -d .beads ]]; then ok ".beads/"
   elif [[ -n "${BEADS_DIR:-}" ]]; then ok "tracker: $BEADS_DIR"
   else bad "no .beads/ here or above — run: koujou init (or name the tracker in FACTORY.md: - Tracker: <path>)"; fi
+  # a binary hook bd init appended its text to (see cmd_init) fails every commit with "cannot execute binary file"
+  local binhook
+  if binhook="$(hook_not_script .beads/hooks)"; then
+    bad "$binhook is not a script (bd init appended its hook to a binary one, so commits fail) — run here: git config --unset core.hooksPath && rm -r .beads/hooks, so git runs the machine's own hooks again"
+  fi
   if [[ -f FACTORY.md ]]; then
     if grep -q '<One paragraph' FACTORY.md; then bad "FACTORY.md is still the template — run /factory-setup in Claude Code"
     else
@@ -724,6 +834,7 @@ cmd_doctor() {
       grep -q 'max_rebases' FACTORY.md || missing="$missing, max_rebases in Limits"
       if [[ -n "$missing" ]]; then bad "FACTORY.md predates this version of the factory. Missing:${missing#,}. Run /factory-setup to refresh it"; else ok "FACTORY.md"; fi
       profile_lint FACTORY.md
+      profile_notes FACTORY.md
     fi
   else bad "no FACTORY.md — run: koujou init"; fi
   if [[ -f AGENTS.md ]] && grep -qF "$BEGIN" AGENTS.md; then
@@ -735,7 +846,8 @@ cmd_doctor() {
 }
 
 case "${1:-}" in   # every command that reads or writes beads looks for the tracker first
-  times|accept|land|wait|clean|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp) find_tracker;;
+  times|accept|land|wait|clean|ready|spawned|reported|status|converge|budget|next|direct|ship|tidy|doctor|approve|supply|release|loop|stamp|gate|close|defer|plan-check) find_tracker;;
+  wave|panel) find_tracker;;
 esac
 case "${1:-}" in
   init) shift; cmd_init "$@";;
@@ -754,6 +866,10 @@ case "${1:-}" in
   board) shift; cmd_board "$@";;
   converge) shift; cmd_converge "$@";;
   next) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-next.py" "$@";;
+  gate) shift; python3 "$SRC/bin/koujou-gate.py" "$@";;   # no bd needed: with no tracker the gate still runs, unlogged
+  close) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-close.py" "$@";;
+  defer) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-defer.py" "$@";;
+  plan-check) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-plancheck.py" "$@";;
   budget) shift; cmd_budget "$@";;
   direct) shift; cmd_direct "$@";;
   stamp) shift; cmd_stamp "$@";;
@@ -764,9 +880,11 @@ case "${1:-}" in
   ship) shift; cmd_ship "$@";;
   demo) shift; cmd_demo "$@";;
   update) shift; cmd_update "$@";;
-  allowlist) shift; [[ "${1:-}" == check ]] || { say "usage: koujou allowlist check"; exit 2; }; python3 "$SRC/bin/koujou-allowlist.py" check;;
+  allowlist) shift; [[ "${1:-}" == check ]] || { say "usage: koujou allowlist check [--headless]"; exit 2; }; python3 "$SRC/bin/koujou-allowlist.py" "$@";;
   loop) shift; python3 "$SRC/bin/koujou-loop.py" "$@";;
   ask) shift; python3 "$SRC/bin/koujou-loop.py" ask "$@";;
+  wave) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-wave.py" "$@";;
+  panel) shift; command -v bd >/dev/null 2>&1 || { say "bd (beads) is not installed."; exit 1; }; python3 "$SRC/bin/koujou-panel.py" "$@";;
   link) cmd_link;;
   uninstall) cmd_uninstall;;
   *) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$self" | sed 's/^# \{0,1\}//';; # the whole header, however long it grows

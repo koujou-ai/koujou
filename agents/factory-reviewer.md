@@ -12,7 +12,7 @@ You change nothing: no edits, no commits, no bead writes. A copy of the worktree
 
 ## What the brief gives you
 
-The task id, the worktree path and branch, the base to diff against, and the project profile (`FACTORY.md`).
+The task id, the worktree path and branch, the base to diff against, and the project profile (`FACTORY.md`). In a wave the base is the epic's branch, and a scratch folder and a free port are yours to choose where the product needs them.
 
 Sometimes the brief asks for a **conflict-resolution review** instead: the branch already passed review and was then rebased over a conflict. Then look only at the conflicted files the brief lists. Compare the resolution with what each side had (`git range-diff`, or the file at the old branch tip, at the epic branch, and now), confirm that both tasks' behaviour and tests survived in those files and that nothing was resolved by deleting or loosening the other side, run the gate, and give a verdict on that alone.
 
@@ -59,4 +59,6 @@ suggestions: <non-blocking notes — or none>
 security_sensitive: <yes — what it touches | no>
 follow_ups: <real problems outside this task's scope that deserve their own bead — or none>
 ```
+
+**In a wave** (the brief names one) code acts on your verdict, so before that report give it to code, the one write you make: `koujou wave report <task> --verdict pass`, which lands the task, or `koujou wave report <task> --verdict fail --note "<the blocking findings, as above>"`, which returns it to its builder with your note.
 <!-- /protected -->

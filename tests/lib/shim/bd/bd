@@ -1,0 +1,31 @@
+#!/bin/bash
+# Stand-in for bd, put on the path by tests/lib/shim/env.sh only when git's hooks path holds hooks that are not scripts.
+# `bd init` copies the hooks it finds into .beads/hooks and appends its own text to each; a binary hook with text after
+# it then fails every commit ("cannot execute binary file"). This runs the real bd and adds --skip-hooks to `bd init`,
+# so the repository keeps running the hooks git's configuration names.
+# The real bd is KOUJOU_REAL_BD (what env.sh found before it put this on the PATH), else the next bd on the PATH after
+# this directory, else (this directory not on the PATH) the first that is not this one. Never one before this directory:
+# a wrapper there that runs `$(command -v bd)` lands back here, and the two would exec each other without end.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+real=
+if [[ -n ${KOUJOU_REAL_BD:-} && -f $KOUJOU_REAL_BD && -x $KOUJOU_REAL_BD &&
+      "$(cd "$(dirname "$KOUJOU_REAL_BD")" 2>/dev/null && pwd -P)" != "$here" ]]; then
+  real="$KOUJOU_REAL_BD"
+else
+  IFS=: read -r -a dirs <<<"$PATH"
+  after= first=
+  for d in "${dirs[@]}"; do
+    [[ -n $d ]] || continue
+    if [[ "$(cd "$d" 2>/dev/null && pwd -P)" == "$here" ]]; then after=1; continue; fi
+    [[ -f $d/bd && -x $d/bd ]] || continue
+    [[ -n $after ]] && { real="$d/bd"; break; }
+    [[ -n $first ]] || first="$d/bd"
+  done
+  [[ -n $real || -n $after ]] || real="$first"
+fi
+[[ -n $real ]] || { echo "bd: no bd on the path but this stand-in ($here)" >&2; exit 127; }
+if [[ ${1:-} == init ]]; then
+  for a in "$@"; do [[ $a == --skip-hooks ]] && exec "$real" "$@"; done
+  exec "$real" "$@" --skip-hooks
+fi
+exec "$real" "$@"

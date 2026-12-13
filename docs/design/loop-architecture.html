@@ -88,7 +88,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <path class="ar" d="M500 100H556"/><text class="lab" x="506" y="92">asks</text>
     <path class="ar" d="M380 190V276"/><text class="lab" x="390" y="238">starts, waits up to 2 h</text>
     <path class="ar" d="M300 280V194"/><text class="lab" x="292" y="238" text-anchor="end">marker</text>
-    <path class="ar" d="M500 360H556"/><text class="lab" x="504" y="352">spawns</text>
+    <path class="ar" d="M500 360H556"/><text class="lab" x="504" y="352">hosts</text>
     <path class="ar d" d="M440 60V24H815V85H846"/><text class="lab" x="600" y="18">writes its state</text>
     <path class="ar d" d="M780 100H815V190H846"/><text class="lab" x="789" y="92">reads</text>
     <path class="ar d" d="M500 300H528V225H846"/><text class="lab" x="600" y="217">stamps, closes</text>
@@ -112,7 +112,7 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="246" y="86" class="t">koujou loop (driver)</text>
     <text x="246" y="106" class="c">bin/koujou-loop.py</text>
     <text x="246" y="130" class="s">lock · pick · daily caps (passes, agents, $) · caffeinate</text>
-    <text x="246" y="149" class="s">run a pass · tidy · classify</text>
+    <text x="246" y="149" class="s">run a pass · tidy · classify · record</text>
     <text x="246" y="168" class="s">act on the marker; wait on CI or a park</text>
 
     <rect class="proc" x="560" y="60" width="220" height="84"/>
@@ -125,14 +125,14 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="246" y="326" class="c">claude -p "/factory-run</text>
     <text x="246" y="342" class="c">  &lt;epic&gt; --headless --step …"</text>
     <text x="246" y="366" class="s">the orchestrator does one step:</text>
-    <text x="246" y="384" class="s">spawns agents, koujou land,</text>
-    <text x="246" y="402" class="s">gates, ship; ends on a marker</text>
+    <text x="246" y="384" class="s">hosts the koujou-wave workflow;</text>
+    <text x="246" y="402" class="s">gate, ship; ends on a marker</text>
     <text x="246" y="428" class="c">dontAsk · allow-list · schema</text>
 
     <rect class="proc" x="560" y="280" width="220" height="164"/>
     <text x="576" y="306" class="t">Agents</text>
-    <text x="576" y="330" class="s">builders, one per task,</text>
-    <text x="576" y="348" class="s">in parallel worktrees</text>
+    <text x="576" y="330" class="s">builders in the wave's slots:</text>
+    <text x="576" y="348" class="s">koujou wave take, build, report</text>
     <text x="576" y="372" class="s">a reviewer for security tasks</text>
     <text x="576" y="390" class="s">a validator when there is a UI</text>
     <text x="576" y="428" class="c">agents/factory-*.md</text>
@@ -143,11 +143,12 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <text x="866" y="106" class="s">lock · state.json · log, cost per pass</text>
     <text x="866" y="124" class="s">passes/ · STOP (this machine only)</text>
 
-    <rect class="store" x="850" y="160" width="300" height="104"/>
+    <rect class="store" x="850" y="160" width="300" height="112"/>
     <text x="866" y="186" class="t">Beads, the tracker</text>
     <text x="866" y="206" class="s">epics, tasks, bugs, gates, needs-user, parks</text>
     <text x="866" y="226" class="s">stamps: plan_approved_at, built_at,</text>
-    <text x="866" y="244" class="s">validated_at, pr_merged_at, retro_at</text>
+    <text x="866" y="244" class="s">validated_at, pr_merged_at, retro_at;</text>
+    <text x="866" y="260" class="s">record: session_log, check_log, waits, asks</text>
 
     <rect class="store" x="850" y="292" width="300" height="104"/>
     <text x="866" y="318" class="t">Git</text>
@@ -171,8 +172,8 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
     <rect class="store" x="560" y="500" width="220" height="104"/>
     <text x="576" y="526" class="t">The factory</text>
     <text x="576" y="546" class="c">skills/ agents/ bin/</text>
-    <text x="576" y="568" class="s">linked into ~/.claude,</text>
-    <text x="576" y="586" class="s">pinned while an epic runs</text>
+    <text x="576" y="568" class="s">with workflows/, linked into</text>
+    <text x="576" y="586" class="s">~/.claude; pinned during an epic</text>
   </svg>
   </div></div>
   <div class="key"><span><b style="color:var(--ink)">—▶</b> control</span><span><b style="color:var(--blue)">- -▶</b> reads and writes data</span><span><b style="color:var(--red)">—▶</b> the owner's touch points</span></div>
@@ -182,17 +183,17 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
   <div class="panel">
     <h2>One cycle of the driver</h2>
     <div class="ring">
-      <div class="r"><b>1</b><div><h3>STOP file? orphans?</h3><p>Stop on request. Agents left live by a dead pass are marked lost.</p></div></div>
-      <div class="r"><b>2</b><div><h3>Pick: <code>koujou next</code></h3><p>The epic's step from beads and git. One <code>bd export</code> a cycle gives the parks (label <code>factory:parked</code> on the epic), the day's agent count and what a park waits on. Parked and still unanswered: wait, polling every 60 s, no pass, up to 24 h.</p></div></div>
+      <div class="r"><b>1</b><div><h3>STOP file? orphans?</h3><p>The loop holds its lock with <code>flock</code> for its life. Stop on request. Agents left live by a dead pass are marked lost.</p></div></div>
+      <div class="r"><b>2</b><div><h3>Pick: <code>koujou next</code></h3><p>The epic's step from beads and git; a <code>koujou next</code> that hangs past its limit counts as no answer, and the loop goes on. One <code>bd export</code> a cycle gives the parks (label <code>factory:parked</code> on the epic), the day's agent count and what a park waits on. Parked and still unanswered: wait, polling every 60 s, no pass, up to 24 h; the answer goes on the run's <code>waits</code> as an <code>owner</code> wait. A pull request that waits for a person (<code>pr_waits_for</code>): no pass; each poll asks <code>gh pr view</code>, stamps <code>pr_merged_at</code> when it is merged and clears <code>pr_waits_for</code> when a required review is approved. Any other <code>blocked</code>: <code>koujou defer</code> once, then ask again.</p></div></div>
       <div class="r"><b>3</b><div><h3>Daily cap, keep awake</h3><p>Over the day's cap: pause to midnight. Otherwise <code>caffeinate</code> for the pass.</p></div></div>
-      <div class="r"><b>4</b><div><h3>Run one pass</h3><p><code>claude -p</code> with the allow-list, the worktree root, and a JSON schema for the marker. Killed at 2 h.</p></div></div>
-      <div class="r"><b>5</b><div><h3>Tidy and classify</h3><p>Live stamps cleared. Rate limit or laptop sleep: retry, not counted. Two failures in a row: park.</p></div></div>
+      <div class="r"><b>4</b><div><h3>Run one pass</h3><p><code>claude -p</code> with the allow-list, the worktree root, and a JSON schema for the marker. At a build step (<code>wave</code>, <code>fix</code>) the pass also gets the <code>Workflow</code> tool and no limit on its wait for a workflow, so it can host the wave. Killed at 2 h.</p></div></div>
+      <div class="r"><b>5</b><div><h3>Tidy, classify, record</h3><p>Live stamps cleared. A limit named in the error result or stderr, or laptop sleep: retry, not counted. Two failures in a row: park. A <code>session_log</code> entry on the run: step, times, outcome, cost, tokens.</p></div></div>
       <div class="r hot"><b>6</b><div><h3>Act on the marker</h3><p>Then back to 1.</p></div></div>
     </div>
     <div class="mk">
       <div><span class="m">CONTINUE</span><p>next pass at once</p></div>
-      <div><span class="m">WAIT</span><p><code>gh run watch</code> in the run's repo; fails fast: back off, no pass</p></div>
-      <div><span class="m">AWAITING-APPROVAL</span><p>park, dialog: Approve / Open plan / Later</p></div>
+      <div><span class="m">WAIT</span><p><code>gh run watch</code> in the run's repo; fails fast: back off, no pass; a <code>waits</code> entry</p></div>
+      <div><span class="m">AWAITING-APPROVAL</span><p>park, dialog: Approve / Open plan / Later; every park an <code>asks</code> entry with its R13 clause</p></div>
       <div><span class="m">BLOCKED</span><p>park, dialog: what is needed, where; Done</p></div>
       <div><span class="m">STOP</span><p>park; <code>koujou loop resume</code></p></div>
       <div><span class="m">DONE</span><p>notify; next epic in <code>--queue</code></p></div>
@@ -204,13 +205,13 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
       <thead><tr><th>Step</th><th>The pass</th><th>Ends</th></tr></thead>
       <tbody>
         <tr><td class="m">direct</td><td>Edits, runs the gate scoped to the diff, <code>koujou ship</code>. No plan, no agents.</td><td class="m">DONE</td></tr>
-        <tr><td class="m">awaiting-approval</td><td>Writes requirements, design, plan and tasks. <span class="tag o">owner</span></td><td class="m">AWAITING-APPROVAL</td></tr>
-        <tr><td class="m">wave</td><td>Builders on every ready task in parallel, each to a branch ready to land; <code>koujou land</code> lands them by code: rebase, accept, <code>--red</code>, fast gate, merge. The pass goes on to the next step.</td><td class="m">CONTINUE when full</td></tr>
-        <tr><td class="m">validate</td><td>Full gate once; the pass uses the real product itself against the approved criteria (a validator when there is a UI), then goes on to ship.</td><td class="m">CONTINUE when full</td></tr>
-        <tr><td class="m">fix</td><td>Fix-now bugs, while <code>koujou converge</code> says it converges.</td><td class="m">CONTINUE / STOP</td></tr>
-        <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch; still ship while merged with no <code>shipped_at</code>. One-way: held. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
+        <tr><td class="m">awaiting-approval</td><td>Writes requirements, design, plan and tasks; runs <code>koujou plan-check</code> and the plan review (the workflow <code>koujou-plan-review</code>) before it asks. <code>koujou approve</code> runs the check again and stamps nothing for a plan it refuses. <span class="tag o">owner</span></td><td class="m">AWAITING-APPROVAL</td></tr>
+        <tr><td class="m">wave</td><td>The build wave is a workflow the pass hosts (a chat session hosts the same one): it runs <code>koujou wave args</code> and calls the saved workflow <code>koujou-wave</code>. Each slot is a builder that asks <code>koujou wave take</code> for a ready task and its worktree, builds it to a branch ready to land (its gate run with <code>koujou gate</code>: the profile's Task check where it has one) and hands it in with <code>koujou wave report</code>. That runs <code>koujou land</code>, by code, one at a time on the epic branch: rebase, accept, <code>--red</code>, fast gate, merge; and <code>koujou close</code>, which closes the task and stamps <code>ready_at</code> on what it made ready. The slot then asks again. The pass goes on to the next step.</td><td class="m">CONTINUE when full</td></tr>
+        <tr><td class="m">validate</td><td>Full gate once, with <code>koujou gate</code>: one suite at a time on the machine, and not again on a tree it has passed on; the pass uses the real product itself against the approved criteria (a validator when there is a UI), then goes on to ship.</td><td class="m">CONTINUE when full</td></tr>
+        <tr><td class="m">fix</td><td>Fix-now bugs, built as a wave, while <code>koujou converge</code> says it converges. A bug it names stuck goes to <code>koujou panel</code>: three seats vote blind, code applies the vote, the owner is told.</td><td class="m">CONTINUE / STOP</td></tr>
+        <tr><td class="m">ship</td><td>Push, PR, CI, merge as soon as mergeable; deploy watch; still ship while merged with no <code>shipped_at</code>. One-way: held. Stopped for a person (the user merges, a required review, a one-way hold): <code>pr_waits_for</code> is stamped, and run again it uses the open pull request. <span class="tag o">release</span></td><td class="m">WAIT / CONTINUE</td></tr>
         <tr><td class="m">retro</td><td>Studies the run; improves the profile and the factory in its own PR.</td><td class="m">DONE</td></tr>
-        <tr><td class="m">blocked</td><td>Every task waits on an external input. <span class="tag o">supply</span></td><td class="m">BLOCKED</td></tr>
+        <tr><td class="m">blocked</td><td>Every task waits on an external input, or the pull request on a person. For anything but the pull request the loop runs <code>koujou defer</code> once first: unbuilt work behind a gate moves out once nothing else is left to build. <span class="tag o">supply</span></td><td class="m">BLOCKED</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -219,9 +220,10 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
 <div class="band" style="padding-top:0"><div class="wrap">
   <h2>Where the owner comes in, and nowhere else</h2>
   <div class="owner">
-    <div><h3>Approve the plan</h3><p>Once per epic. A dialog with the epic, task count and budget: Approve runs <code>koujou approve</code> and the waiting loop goes on.</p></div>
+    <div><h3>Approve the plan</h3><p>Once per epic. A dialog with the epic, task count and budget: Approve runs <code>koujou approve</code>, which runs <code>koujou plan-check</code> first and leaves a refused plan unapproved: the refusal's lines reach the owner as a notification. Approved, the waiting loop goes on.</p></div>
     <div><h3>Supply an external input</h3><p>A key, an account, a doc. The dialog says what and where; Done runs <code>koujou supply</code>. Never a field for the secret.</p></div>
     <div><h3>Release a one-way decision</h3><p>Built anyway; only the merge waits. Release runs <code>koujou release</code>.</p></div>
+    <div><h3>Merge or review the pull request</h3><p>Where the profile says the user merges, or names a required review. The loop watches it with <code>gh pr view</code> and goes on once it is merged or approved; no resume.</p></div>
     <div><h3>Stop or resume</h3><p><code>koujou loop stop</code>, <code>loop resume &lt;epic&gt;</code> after a STOP, <code>koujou ask</code> to bring back a dialog after Later.</p></div>
   </div>
 </div></div>
@@ -243,7 +245,9 @@ svg .lab{font-size:12px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);s
       <div><h3>Live</h3><p>Driver, markers, <code>koujou next</code>, Direct step, fast gate, quick test filters, trust check (PR #4, #8).</p></div>
       <div class="p"><h3>Live since PR #9</h3><p>Waits on a park instead of exiting, dialogs, <code>koujou ask</code>, WAIT in the run's own repo with back-off, answered parks dropped, the owner's bypass setting.</p></div>
       <div class="p"><h3>Live since PR #18</h3><p>A builder owns its lane to ready-to-land; <code>koujou land</code> reruns its checks and merges it, with no model in between.</p></div>
-      <div><h3>Not built</h3><p>Idle work between epics, board actions, sleep-free <code>koujou times</code>.</p></div>
+      <div class="p"><h3>Landing with phase 0</h3><p>The record on the run (<code>session_log</code>, <code>check_log</code>, <code>waits</code>, <code>asks</code>, <code>deferred</code>), read by <code>koujou times</code>; <code>koujou gate</code>, <code>koujou close</code>, <code>koujou defer</code>; the hold on a pull request that waits for a person; the loop's <code>flock</code>.</p></div>
+      <div class="p"><h3>Landing with phases 1 to 3</h3><p>One suite at a time and a record of the checks that passed, behind <code>koujou gate</code>; the landing rules (lanes, gate files, tests alone); <code>koujou plan-check</code> at the approval; the build wave as a workflow, <code>koujou wave</code> and <code>koujou-wave</code>, hosted by a session or by a pass at the build step; <code>koujou panel</code> for a stuck task. No headless pass has hosted the Workflow tool yet.</p></div>
+      <div><h3>Not built</h3><p>Several epics at once, polled CI and deploy waits, idle work between epics, board actions, sleep-free <code>koujou times</code>.</p></div>
     </div>
   </div>
 </div></div>

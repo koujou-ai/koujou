@@ -1,6 +1,9 @@
 # Sourced by scenario setup scripts. Builds a fresh copy of the todo fixture as a git repository with beads.
 #   todo_repo <work-dir>     creates <work-dir>/todo, committed on main, with a beads database (prefix td)
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# /factory-test runs a setup.sh on its own, not through tests/run.sh, so the environment comes from here too: DO_NOT_TRACK=1,
+# and where git's hooks are binaries the bd stand-in, without which `bd init` below copies them and the commit after it fails.
+. "$TESTS_DIR/lib/shim/env.sh" || return 1; koujou_shims
 
 todo_repo() {
   local work="$1" repo="$1/todo"

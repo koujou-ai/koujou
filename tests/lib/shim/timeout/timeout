@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Stand-in for GNU timeout, put on the path by tests/lib/shim/env.sh only where the machine has none (macOS has none).
+
+    timeout [-k DURATION] [-s SIGNAL] [--foreground] [--preserve-status] DURATION COMMAND [ARG]...
+
+Runs COMMAND in a process group of its own (with --foreground, in the caller's) and, once DURATION has passed, sends it
+SIGNAL (TERM by default), then KILL after -k's duration if it still runs. A signal timeout itself receives is passed on.
+A duration is a number with an optional unit s, m, h or d; 0 is no limit. Exits with COMMAND's status, 124 when it timed
+out (its own status with --preserve-status), 137 when KILL was needed, 125 on a usage error, 126 when COMMAND cannot be
+run and 127 when it is not found. Standard library only."""
+import os
+import signal
+import subprocess
+import sys
+
+UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+PASSED_ON = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+
+
+def usage(message):
+    sys.stderr.write(f"timeout: {message}\n")
+    sys.exit(125)
+
+
+def seconds(text):
+    try:
+        n = float(text[:-1]) * UNITS[text[-1]] if text[-1:] in UNITS else float(text)
+    except ValueError:
+        usage(f"invalid time interval '{text}'")
+    if n < 0:
+        usage(f"invalid time interval '{text}'")
+    return n
+
+
+def signal_named(text):
+    name = text.upper()
+    try:
+        return signal.Signals(int(text)) if text.isdigit() else signal.Signals[name if name.startswith("SIG") else "SIG" + name]
+    except (KeyError, ValueError):
+        usage(f"{text}: invalid signal")
+
+
+def parse(args):
+    """(signal, kill-after seconds or None, foreground, preserve status, duration, command) from the arguments."""
+    sig, kill_after, foreground, preserve = signal.SIGTERM, None, False, False
+    while args and args[0].startswith("-") and args[0] != "-":
+        opt = args.pop(0)
+        if opt == "--":
+            break
+        name, eq, value = opt.partition("=")
+        if name in ("-k", "--kill-after", "-s", "--signal") and not eq:
+            if not args:
+                usage(f"option {name} needs a value")
+            value = args.pop(0)
+        elif opt[:2] in ("-k", "-s") and len(opt) > 2 and not opt.startswith("--"):
+            name, value = opt[:2], opt[2:]
+        if name in ("-k", "--kill-after"):
+            kill_after = seconds(value)
+        elif name in ("-s", "--signal"):
+            sig = signal_named(value)
+        elif opt == "--foreground":
+            foreground = True
+        elif opt == "--preserve-status":
+            preserve = True
+        elif opt not in ("-v", "--verbose"):
+            usage(f"unknown option {opt}")
+    if len(args) < 2:
+        usage("a duration and a command are needed")
+    return sig, kill_after, foreground, preserve, seconds(args[0]), args[1:]
+
+
+def main():
+    sig, kill_after, foreground, preserve, limit, command = parse(sys.argv[1:])
+    try:
+        # its own group, as GNU timeout does, so the signal reaches what the command started too
+        child = subprocess.Popen(command, preexec_fn=None if foreground else os.setpgrp)
+    except FileNotFoundError:
+        sys.stderr.write(f"timeout: failed to run command '{command[0]}': not found\n")
+        sys.exit(127)
+    except OSError as e:
+        sys.stderr.write(f"timeout: failed to run command '{command[0]}': {e.strerror}\n")
+        sys.exit(126)
+
+    def send(s):
+        try:
+            if foreground:
+                os.kill(child.pid, s)
+            else:
+                os.killpg(child.pid, s)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    for s in PASSED_ON:
+        signal.signal(s, lambda n, _frame: send(n))
+    timed_out = killed = False
+    try:
+        child.wait(timeout=limit or None)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        send(sig)
+        if sig not in (signal.SIGKILL, signal.SIGCONT):
+            send(signal.SIGCONT)  # a stopped command acts on the signal only once it runs
+        try:
+            child.wait(timeout=kill_after)
+        except subprocess.TimeoutExpired:
+            send(signal.SIGKILL)
+            killed = True
+            child.wait()
+    rc = child.returncode if child.returncode >= 0 else 128 - child.returncode
+    if timed_out and not preserve:
+        rc = 137 if killed or sig == signal.SIGKILL else 124
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

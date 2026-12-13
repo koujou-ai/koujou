@@ -12,13 +12,19 @@ runs one pass under a wall-clock timer that kills its process group, and acts on
 (skills/factory-run/marker.schema.json). A failed pass is classified first: a usage cap, overload or rate limit sleeps
 and retries uncounted, a timeout the machine slept through retries uncounted, anything else retries once and then parks
 that epic (never the whole loop). --factory <dir> (or KOUJOU_FACTORY) points each pass at another koujou checkout's
-skills, workers and CLI instead of the installed ones in ~/.claude (a test of a factory change). A park is kept in beads (label factory:parked and metadata `parked` on the epic or run record), where koujou next, koujou status and the board read it. This machine's own state: ${KOUJOU_STATE:-~/.koujou}/loop/<project-hash>/ (lock, STOP, log, passes).
+skills, workers and CLI instead of the installed ones in ~/.claude (a test of a factory change). Any step may call a saved workflow (the wave at the build step, the panel at validate, the plan review), and a pass goes on from one step to the next, so every pass is given the Workflow tool among its allow rules and runs with CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0: only the pass timer limits how long it waits for a workflow. A pass at the build step (`koujou next` says wave or fix) is also told in its prompt to host the wave, the workflow `koujou-wave` (under --factory, that checkout's script, by its path). A park is kept in beads (label factory:parked and metadata `parked` on the epic or run record), where koujou next, koujou status and the board read it. This machine's own state: ${KOUJOU_STATE:-~/.koujou}/loop/<project-hash>/ (lock, STOP, log, passes).
+Only an install has the agent types a workflow starts its agents with and the workflows a skill names, so under
+--factory a pass is also started with that checkout's role files as its agent types (`claude --agents`, with a file
+written beside the log: agents.json, a type for each agents/factory-*.md) and told to call such a workflow as that
+checkout's script, by its path.
 
 Test hooks (env): KOUJOU_CLAUDE (the claude command), KOUJOU_NEXT (the `koujou next` command), KOUJOU_LOOP_PASS_SECONDS
 (the pass timer), KOUJOU_LOOP_RATE_SLEEP, KOUJOU_LOOP_RETRY_SLEEP, KOUJOU_LOOP_PAUSE_SECONDS (sleeps), KOUJOU_LOOP_FAKE_GAP
 (seconds the wall clock runs ahead of the monotonic one during a pass, as if the machine slept), KOUJOU_LOOP_SLEEP_GAP,
 KOUJOU_LOOP_DAILY_PASSES, KOUJOU_LOOP_DAILY_AGENTS, KOUJOU_LOOP_DAILY_USD (the daily caps; dollars are off unless set here or as daily_usd in config.json), KOUJOU_LOOP_NO_AWAKE, KOUJOU_ASK_SECONDS (how long
-a dialog stays up before it counts as Later)."""
+a dialog stays up before it counts as Later), KOUJOU_LOOP_NEXT_SECONDS (120) and KOUJOU_LOOP_VIEW_SECONDS (60) (how long
+`koujou next` and `gh run view` may take before they count as having given no answer)."""
+import fcntl
 import hashlib
 import json
 import os
@@ -39,6 +45,21 @@ MARKERS = ("CONTINUE", "WAIT", "AWAITING-APPROVAL", "BLOCKED", "DONE", "STOP")
 PARKING = ("AWAITING-APPROVAL", "BLOCKED", "STOP")
 # Text a usage cap, an overload or a rate limit leaves in claude's output: sleep and retry, not a failure.
 LIMITED = re.compile(r"usage limit|rate[ _-]?limit|overloaded|too many requests|\b429\b|\b529\b|quota", re.I)
+# A STOP that asks the owner about money or time already spent: R13c (docs/design/plan.md, the record).
+OVER_BUDGET = re.compile(r"budget|daily cap", re.I)
+TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+# The steps of `koujou next` whose work is a build wave: `wave`, and `fix`, which is a wave of bugs after a validation
+# (bin/koujou-next.py answers both from the same tasks ready or in flight). A pass at one of them is told so in its
+# prompt; the Workflow tool and the wait below go to every pass, since a pass that starts at validate convenes the
+# panel there and may go on to the fix wave.
+BUILD_STEPS = ("wave", "fix")
+# A headless run waits ten minutes for a workflow in its background unless this is 0; the pass timer stays the limit.
+BG_WAIT = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+# How many of a refused answer's last lines the owner is sent: the plan check's count and what to run next come last.
+REFUSAL_LINES = 6
+# A role file (agents/factory-<role>.md) opens with its frontmatter: what lies between its first line, `---`, and the
+# next line that is `---`. The role itself is what follows, where a later `---` is a rule and ends nothing.
+FRONTMATTER = re.compile(r"---[ \t]*\n(.*?)^---[ \t]*$\n?", re.S | re.M)
 
 import koujou_lib as lib  # noqa: E402
 from koujou_lib import FMT, now, stamp  # noqa: E402,F401
@@ -59,7 +80,7 @@ def project():
 def bypass(args=()):
     """Passes skip Claude Code's permission checks (--dangerously-skip-permissions) when the owner chose it: `--bypass` on
     loop start, KOUJOU_PERMISSIONS=bypass, or {"permissions": "bypass"} in ${KOUJOU_STATE:-~/.koujou}/config.json. The
-    default is dontAsk with the project's allow-list, which needs a trusted workspace; bypass needs neither."""
+    default is dontAsk with the project's allow-list, which each pass is given with --settings; bypass has no allow-list."""
     if "--bypass" in args or os.environ.get("KOUJOU_PERMISSIONS") == "bypass":
         return True
     return lib.config().get("permissions") == "bypass"
@@ -111,33 +132,54 @@ class Loop:
         self.passes, self.failures, self.proc, self.awake = 0, {}, None, False
         self.idle_since, self.idle_said, self.can_wait, self.want_awake = None, None, False, False
         self.run_repos, self.wait_fails = {}, {}
+        self.deferred, self.pr_said = set(), {}  # epics koujou defer was run for at this answer; gh's failures said
         self._issues, self.mem = None, {}  # this cycle's read of the tracker; parks beads could not take
+        self.lock_fd = None  # the descriptor holding the project's flock, while this loop runs
 
     # --- lock, STOP, state -------------------------------------------------------------------------------------------
     def lock(self):
-        """One loop per project. The lock is a file holding {"pid", "project"} (koujou update reads it too), put in
-        place with a hard link so it never exists half written; a lock whose pid is gone is stale and recovered."""
-        lk, tmp = self.d / "lock", self.d / f"lock.{os.getpid()}"
-        tmp.write_text(json.dumps({"pid": os.getpid(), "project": str(project()), "started": stamp()}))
-        try:
-            for _ in range(2):
-                try:
-                    os.link(tmp, lk)
-                    return True
-                except FileExistsError:
-                    pid = lock_pid(self.d)
-                    if pid and alive(pid):
-                        print(f"a loop is already running for this project (pid {pid}); see: koujou loop status")
-                        return False
-                    say(f"recovered a stale lock (pid {pid or '?'} is gone)")
-                    lk.unlink(missing_ok=True)
-            return False
-        finally:
-            tmp.unlink(missing_ok=True)
+        """One loop per project: an exclusive flock on the lock file, held for as long as this loop lives. The hard link
+        it replaces let two loops started at once on a stale lock both pass (each unlinked it, then each linked its own).
+        Once the flock is held the file gets {"pid", "project", "started"}: koujou update and lock_pid read the pid. A
+        file nobody holds whose pid is gone is a stale lock, taken over; one whose pid is alive is a loop that predates
+        the flock, and is left alone. os.open makes the descriptor non-inheritable, so no pass the loop starts holds the
+        lock after the loop is gone."""
+        lk = self.d / "lock"
+        for _ in range(5):
+            fd = os.open(lk, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                pid = lock_pid(self.d)
+                print(f"a loop is already running for this project{f' (pid {pid})' if pid else ''}; see: koujou loop status")
+                return False
+            try:
+                st, at = os.fstat(fd), os.stat(lk)
+                same = (st.st_dev, st.st_ino) == (at.st_dev, at.st_ino)
+            except FileNotFoundError:
+                same = False
+            if not same:  # the loop before unlinked it as it let go: what we hold is no longer the lock
+                os.close(fd)
+                continue
+            pid = lock_pid(self.d)
+            if pid and pid != str(os.getpid()) and alive(pid):
+                os.close(fd)
+                print(f"a loop is already running for this project (pid {pid}); see: koujou loop status")
+                return False
+            if pid:
+                say(f"recovered a stale lock (pid {pid} is gone)")
+            os.ftruncate(fd, 0)
+            os.write(fd, json.dumps({"pid": os.getpid(), "project": str(project()), "started": stamp()}).encode())
+            self.lock_fd = fd
+            return True
+        return False
 
     def unlock(self):
-        if lock_pid(self.d) == str(os.getpid()):
-            (self.d / "lock").unlink(missing_ok=True)
+        fd, self.lock_fd = self.lock_fd, None
+        if fd is not None:
+            (self.d / "lock").unlink(missing_ok=True)  # before the flock goes, so a starter that opened it sees it gone
+            os.close(fd)
 
     def stopped(self):
         return (self.d / "STOP").exists()
@@ -159,7 +201,9 @@ class Loop:
         loop could not write there (no tracker, or the epic is not a bead), which last only as long as it does."""
         return {**lib.parks(self.issues()), **self.mem}
 
-    def park(self, epic, why, kind, arg=""):
+    def park(self, epic, why, kind, arg="", clause=None):
+        """Park the epic and ask the owner. The ask goes on the run's `asks` with its R13 clause; `clause` is given by a
+        caller that knows it (`control`, a stop the loop raised itself), else it is read from the marker."""
         entry = {"marker": kind, "arg": arg, "at": stamp(), "why": why}
         holder = lib.park_holder(self.issues(fresh=True), epic)
         done = lib.park_write(holder["id"], entry) if holder else None
@@ -167,7 +211,14 @@ class Loop:
             self.mem[epic] = entry
             say(f"{epic}: the park is kept by this loop only (beads did not take it" + (f": {done.stderr.strip()[:120]}" if done else "") + ")")
         self.issues(fresh=True)
-        answers = [" ".join(["koujou", *a["cmd"]]) for a in asks_for(epic, self)] or [f"koujou loop resume {epic}"]
+        qs = asks_for(epic, self)
+        lib.log_ask(self.run_of(epic), clause or self.clause(epic, kind, arg, qs), kind, arg)
+        pr = self.pr_wait(epic) if kind == "BLOCKED" else None
+        if pr:  # nothing to click: the merge ends this wait (pick polls gh), so the owner is told once and not asked
+            self.notify(f"koujou loop: {epic} parked", f"{why}. The pull request {pr.get('pr') or '(no url)'} waits for a "
+                        f"person ({pr['pr_waits_for']}); the loop goes on when it is merged")
+            return
+        answers = [" ".join(["koujou", *a["cmd"]]) for a in qs] or [f"koujou loop resume {epic}"]
         msg = f"{why}. Answer: {'; '.join(answers)}"
         if dialogs() and kind != "STOP":
             self.notify(f"koujou loop: {epic} parked", msg, desktop=False)  # the dialog is the desktop's word
@@ -188,11 +239,45 @@ class Loop:
                 if b and (b.get("status") == "closed" or (mk == "AWAITING-APPROVAL" and lib.meta(b).get("plan_approved_at"))):
                     self.unpark(epic)
 
+    def clause(self, epic, kind, arg, qs):
+        """The R13 clause an ask of the owner falls under: `approval` for a plan; for BLOCKED, `R13a` on a
+        factory:needs-user bead, `R13b` on a one-way hold (the bead the marker names first, then what asks_for shows),
+        `R13e` when the pull request waits for a person; `R13c` for a STOP over the budget or a daily cap. Anything
+        else is `none`, two failed sessions included: the measure "asks outside R13" counts it, so it is never
+        guessed away."""
+        if kind == "AWAITING-APPROVAL":
+            return "approval"
+        if kind == "STOP":
+            return "R13c" if OVER_BUDGET.search(arg) else "none"
+        if kind != "BLOCKED":
+            return "none"
+        issues = self.issues()
+        named = issues.get(arg) or {}
+        labels = lib.labels(named) if named.get("status") != "closed" else set()
+        # the named bead decides first; then what the owner is asked to do (supply an input, release a hold)
+        for seen in (labels, {q["cmd"][0] for q in qs}):
+            if seen & {"factory:needs-user", "supply"}:
+                return "R13a"
+            if seen & {"factory:one-way", "release"}:
+                return "R13b"
+        m = lib.meta(issues.get(self.run_of(epic) or ""))
+        return "R13e" if m.get("pr_waits_for") and not m.get("pr_merged_at") else "none"
+
+    def run_of(self, epic):
+        """The bead the epic's record goes on (its run's holder), from this cycle's read of the tracker; None when there
+        is none (no tracker, or the epic is not a bead), and the record is then not written."""
+        if str(epic or "").startswith("factory:pass-"):
+            d = lib.park_holder(self.issues(), epic)
+            return d["id"] if d else None
+        return lib.holder_of(epic, self.issues())
+
     def unpark(self, epic):
+        """Lift a park, and record the owner's wait: from the park to now, on the run's `waits`."""
         was = self.parked().get(epic)
         if was is None:
             return None
         self.mem.pop(epic, None)
+        lib.log_wait(was.get("bead") or self.run_of(epic), "owner", was.get("at"), now())
         if was.get("bead"):
             lib.park_clear(was["bead"])
             self.issues(fresh=True)
@@ -277,11 +362,80 @@ class Loop:
         cmd = self.next_cmd()
         if not cmd:
             return None
-        r = subprocess.run([*cmd, *a, "--json"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
         try:
+            r = subprocess.run([*cmd, *a, "--json"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               timeout=env_f("KOUJOU_LOOP_NEXT_SECONDS", 120))
             return json.loads(r.stdout) if r.returncode == 0 else None
-        except ValueError:
+        except (subprocess.TimeoutExpired, ValueError):  # one that hangs is one that failed: the loop outlives it
             return None
+
+    def pr_wait(self, epic):
+        """The run's metadata while its pull request waits for a person (pr_waits_for, stamped by koujou ship, and no
+        pr_merged_at), else None."""
+        m = lib.meta(self.issues().get(self.run_of(epic) or ""))
+        return m if m.get("pr_waits_for") and not m.get("pr_merged_at") else None
+
+    def poll_pr(self, epic, m):
+        """Ask gh where a pull request that waits for a person stands, and move the run on when it has: pr_merged_at
+        (gh's time) once it is merged, after which koujou next answers ship and that session finishes the deploy check
+        and the close; pr_waits_for removed once a required review is approved, so the next ship session merges the
+        pull request it finds open. True when the run changed. Without gh, or when gh fails, it says so once and waits."""
+        url, holder, got = str(m.get("pr") or ""), self.run_of(epic), None
+        if not shutil.which("gh"):
+            why = "there is no gh to ask"
+        elif not url:
+            why = "the run names no pull request (pr)"
+        else:
+            try:
+                r = subprocess.run(["gh", "pr", "view", url, "--json", "state,mergedAt,reviewDecision"], capture_output=True,
+                                   text=True, stdin=subprocess.DEVNULL, cwd=str(project()), timeout=60)
+                got = json.loads(r.stdout) if r.returncode == 0 else None
+                why = f"gh pr view {url} failed: {' '.join((r.stderr or '').split())[:160] or 'exit ' + str(r.returncode)}"
+            except (subprocess.TimeoutExpired, ValueError):
+                why = f"gh pr view {url} gave no answer"
+        if not isinstance(got, dict):
+            if epic not in self.pr_said:  # once, until gh answers again: a poll a minute would fill the log
+                self.pr_said[epic] = why
+                say(f"{epic}: cannot tell whether the pull request is merged ({why}); still waiting")
+            return False
+        self.pr_said.pop(epic, None)
+        if str(got.get("state") or "").upper() == "MERGED":
+            at = str(got.get("mergedAt") or "") or stamp()
+            say(f"{epic}: the pull request {url} is merged ({at}): going on to ship")
+            return lib.bd_write("update", holder, "--set-metadata", f"pr_merged_at={at}").returncode == 0
+        if m.get("pr_waits_for") == "required review" and str(got.get("reviewDecision") or "").upper() == "APPROVED":
+            say(f"{epic}: the required review of {url} is given: going on to ship, which merges it")
+            return lib.bd_write("update", holder, "--unset-metadata", "pr_waits_for").returncode == 0
+        return False
+
+    def unblock(self, epic, n, p):
+        """For an epic koujou next answers blocked (or that the loop parked BLOCKED and is still blocked underneath):
+        (changed, waiting). A pull request that waits for a person starts no session: gh is asked where it stands
+        (poll_pr), and while it still waits the epic is parked BLOCKED, once, and `waiting` says why. Anything else
+        blocked gets `koujou defer` once for that answer, which moves gated tasks that are not built out of a finished
+        epic; it is not run again until something else has changed the epic's step. `changed`: ask koujou next again."""
+        step = (n or {}).get("step")
+        if not (step == "blocked" or (step == "parked" and str((p or {}).get("marker") or "").upper() == "BLOCKED")):
+            self.deferred.discard(epic)
+            return False, None
+        m = self.pr_wait(epic)
+        if m:
+            if self.poll_pr(epic, m):
+                self.issues(fresh=True)
+                return True, None
+            why = f"the pull request {m.get('pr') or '(no url)'} waits for a person ({m['pr_waits_for']})"
+            if not p:
+                self.park(epic, why, "BLOCKED", epic)
+            return False, f"{epic} is parked: {why}"
+        if step != "blocked" or epic in self.deferred:
+            return False, None
+        self.deferred.add(epic)
+        r = koujou("defer", *(["--label", epic] if str(epic).startswith("factory:pass-") else [epic]), cwd=str(project()))
+        if r.returncode != 0:
+            return False, None
+        say(f"{epic}: " + "; ".join(r.stdout.strip().splitlines()))
+        self.issues(fresh=True)
+        return True, None
 
     def pick(self):
         """(epic, step) to run a pass on, or (None, why) when there is nothing to do."""
@@ -293,6 +447,10 @@ class Loop:
             if q is None:
                 return None, "the queue needs koujou next (koujou next --queue --json)"
             q = q.get("epics", []) if isinstance(q, dict) else q
+            if any([self.unblock(e.get("epic"), e, parked.get(e.get("epic")))[0] for e in q if e.get("epic")]):
+                q = self.ask_next("--queue") or []   # a pull request merged or reviewed, or gated tasks deferred
+                q = q.get("epics", []) if isinstance(q, dict) else q
+            parked = self.parked()
             for e in q:
                 eid, step = e.get("epic"), e.get("step")
                 if not eid or step in ("done", "awaiting-approval", "blocked", "parked"):
@@ -308,7 +466,13 @@ class Loop:
         self.can_wait = False
         if n and n.get("step") == "done":
             return None, f"{self.epic} is done"
-        p = parked.get(self.epic)
+        changed, waiting = self.unblock(self.epic, n, parked.get(self.epic))
+        if waiting:
+            self.can_wait = True
+            return None, waiting
+        if changed:
+            n = self.ask_next(self.epic)
+        p = self.parked().get(self.epic)
         if p and (p.get("marker") not in ("AWAITING-APPROVAL", "BLOCKED") or not n
                   or n.get("step") in ("awaiting-approval", "blocked", "parked")):
             self.can_wait = p.get("marker") in PARKING  # a STOP waits for koujou loop resume; two failed passes do not wait
@@ -323,21 +487,38 @@ class Loop:
         hint = f" --step {step}" if re.fullmatch(r"[a-z][a-z-]*", str(step or "")) else ""
         prompt, env, fac = f"/factory-run {epic} --headless{hint}", None, self.factory
         if fac:
+            # A skill calls a workflow by the name an install saves it under (koujou link), and by that name a pass
+            # would find the install's script, or none: every --factory pass is told to call the checkout's by its path.
             prompt = (f"Read and follow {fac}/skills/factory-run/SKILL.md with arguments: {epic} --headless{hint}. Use the factory "
                       f"under test: read skills from {fac}/skills and worker definitions from {fac}/agents (not from "
-                      f"~/.claude, which may hold an older install); `koujou` on the PATH is {fac}/bin/koujou.")
+                      f"~/.claude, which may hold an older install); `koujou` on the PATH is {fac}/bin/koujou. A workflow a "
+                      f"skill names, `koujou-<name>`, is the script {fac}/workflows/koujou-<name>.js: call it by that path, "
+                      f"not by its name.")
             env = {**os.environ, "PATH": f"{fac}/bin{os.pathsep}{os.environ.get('PATH', '')}"}
+        if step in BUILD_STEPS:
+            # The wave is a workflow the pass hosts: it is told so here as well as in the step's file. The saved
+            # workflow and the agent types it names are the installed ones, so under --factory the pass is given the
+            # checkout's script by its path, and is started with that checkout's role files as its agent types
+            # (agents_arg, below): the script names a type, and no prompt can make its agents read a role file.
+            wave = (f"call the workflow at {fac}/workflows/koujou-wave.js once with what it prints; its agents are the "
+                    f"`factory-<role>` agent types, which this pass was given from {fac}/agents/factory-<role>.md" if fac
+                    else "call the saved workflow `koujou-wave` once with what it prints")
+            prompt += f" The build step: run `koujou wave args {epic}`, then {wave}."
+        # Every pass waits for a workflow it calls as long as the pass timer lets it, and is allowed the Workflow tool
+        # (below): the step it starts at is not the only one it reaches.
+        env = {**(env or os.environ), BG_WAIT: "0"}
         cmd = [*shlex.split(os.environ.get("KOUJOU_CLAUDE") or "claude"), "-p", prompt,
                "--output-format", "json", "--json-schema", schema_arg()]
         wt = worktree_root()  # the task worktrees: a project allow rule never reaches them (/ is the project root there)
-        dirs, rules = lib.load("allowlist").headless(project())  # the profile's commands and, outside the project, its docs
+        # the profile's commands, the Workflow tool and, outside the project, its docs
+        dirs, rules = lib.load("allowlist").headless(project())
         if self.bypass:
             cmd += ["--dangerously-skip-permissions", "--add-dir", wt, *dirs]
         else:
             cmd += ["--permission-mode", "dontAsk", "--add-dir", wt, *dirs, "--allowedTools", f"Edit(/{wt}/**)", *rules,
                     f"Bash(bash {wt}/*)"]  # the final check's own scripts (evidence/sweep.sh), replayed in a fix round
         if fac:
-            cmd += ["--add-dir", fac]
+            cmd += ["--add-dir", fac, *self.agents_arg(epic)]
         settings = project() / ".claude" / "settings.json"
         if settings.exists():
             cmd += ["--settings", str(settings)]  # the project's validated allow-list
@@ -355,8 +536,30 @@ class Loop:
                 self.kill_pass()
         rc, self.proc = None if timed_out else self.proc.returncode, None
         wall, mono = time.time() - w0 + env_f("KOUJOU_LOOP_FAKE_GAP", 0), time.monotonic() - m0
-        text = out.read_text(errors="replace") + "\n" + err.read_text(errors="replace")
-        return {"rc": rc, "timed_out": timed_out, "wall": wall, "mono": mono, "stdout": out.read_text(errors="replace"), "text": text}
+        stdout, stderr = out.read_text(errors="replace"), err.read_text(errors="replace")
+        return {"rc": rc, "timed_out": timed_out, "wall": wall, "mono": mono, "stdout": stdout, "stderr": stderr,
+                "text": stdout + "\n" + stderr}
+
+    def agents_arg(self, epic):
+        """What gives a --factory pass its agent types: `--agents <file>`, the file (agents.json in this loop's
+        directory) holding a type for each role file of that checkout (role_types). A workflow starts its agents by
+        type (workflows/koujou-wave.js: factory-builder, factory-reviewer), and only an install has those types: the
+        first real headless run of the Workflow tool was answered "agent type 'factory-builder' not found", which the
+        wave's script logs for a slot before it ends the slot, so such a wave builds nothing. Types given on the
+        command line also come before an install's of the same name, so an older install's never stand in for the
+        checkout's. A file and not the JSON itself, since the role files are some 40 KB together; claude reads a
+        file there only in a run that is not interactive, which a pass is (Claude Code 2.1.281 or later). A role file
+        that gives no type is left out, and the loop's output and its log say which and why: the workflow then finds
+        no such type, where a crash here would end the loop. With no type to give, nothing is added."""
+        types, skipped = role_types(self.factory)
+        for why in skipped:
+            say(f"--factory: {why}; the pass gets no agent type from it")
+            self.log(epic=epic, marker=None, arg=why, duration_s=0, result="role skipped", counted=False)
+        if not types:
+            return []
+        f = self.d / "agents.json"
+        write_json(f, types)
+        return ["--agents", str(f.resolve())]
 
     def kill_pass(self):
         p = self.proc
@@ -395,7 +598,10 @@ class Loop:
         return None, res
 
     def classify(self, r):
-        """(kind, detail, marker): kind is marker, limited, slept, or failed."""
+        """(kind, detail, marker): kind is marker, limited, slept, or failed. A limit is read from the error alone: an
+        error result whose text (or subtype) names one, or, with no result JSON at all, stderr. A session that failed
+        for another reason and only mentions a rate limit (code it wrote, a message it quoted) is a failure, not a
+        limit to sleep on and retry without end."""
         if r["timed_out"]:
             gap = r["wall"] - r["mono"]
             if gap > env_f("KOUJOU_LOOP_SLEEP_GAP", 120):
@@ -404,15 +610,19 @@ class Loop:
         m, res = self.marker(r["stdout"])
         if m and not (res or {}).get("is_error"):
             return "marker", "", m
-        if LIMITED.search(r["text"]):
-            return "limited", " ".join(r["text"].split())[:200], None
+        if res is None and LIMITED.search(r["stderr"]):
+            return "limited", " ".join(r["stderr"].split())[:200], None
         if res and res.get("is_error"):
-            return "failed", f"error: {' '.join(str(res.get('result') or res.get('subtype')).split())[:200]}", None
+            why = " ".join(str(res.get("result") or res.get("subtype")).split())
+            if LIMITED.search(why) or LIMITED.search(str(res.get("subtype") or "")):
+                return "limited", why[:200], None
+            return "failed", f"error: {why[:200]}", None
         if r["rc"]:
             return "failed", f"exit {r['rc']}: {' '.join(r['text'].split())[-200:]}", None
         return "failed", "the pass ended with no marker", None
 
     def rate_sleep(self, text):
+        """Seconds to sleep on a limit, given its error: until the reset a usage limit names, else 900."""
         if "KOUJOU_LOOP_RATE_SLEEP" in os.environ:
             return env_f("KOUJOU_LOOP_RATE_SLEEP", 900)
         m = re.search(r"\|(\d{10})\b", text)  # "Claude AI usage limit reached|<reset epoch>"
@@ -433,11 +643,12 @@ class Loop:
 
     def run_view(self, wid, repo):
         """gh run view's {status, conclusion} for the run, or None when gh cannot see it there."""
-        r = subprocess.run(["gh", "run", "view", wid, *(["-R", repo] if repo else []), "--json", "status,conclusion"],
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=str(project()), timeout=60)
         try:
+            r = subprocess.run(["gh", "run", "view", wid, *(["-R", repo] if repo else []), "--json", "status,conclusion"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=str(project()),
+                               timeout=env_f("KOUJOU_LOOP_VIEW_SECONDS", 60))
             got = json.loads(r.stdout) if r.returncode == 0 else None
-        except ValueError:
+        except (subprocess.TimeoutExpired, ValueError):  # a gh that hangs has not seen the run: the wait counts as failed
             got = None
         return got if isinstance(got, dict) else None
 
@@ -455,11 +666,20 @@ class Loop:
                     slugs.append(m.group(1))
         return next((slug for slug in slugs if self.run_view(wid, slug) is not None), None)
 
-    def wait_for(self, w):
-        """Wait without the model. A run gh cannot watch (wrong repository, gone) is never answered by an immediate pass:
+    def wait_for(self, w, epic=None):
+        """Wait without the model, and record the wait on the epic's run (`waits`: kind ci, deploy or time, with the run
+        id or the time as its id). A run gh cannot watch (wrong repository, gone) is never answered by an immediate pass:
         on a two-repository project every pass came back WAIT within seconds, 16 passes for nothing. Returns a reason to
         park when the same run has failed to be watched KOUJOU_LOOP_WAIT_MAX (3) times in a row, else None."""
-        kind, wid = (w or {}).get("kind"), str((w or {}).get("id") or "")
+        kind, wid, start = (w or {}).get("kind"), str((w or {}).get("id") or ""), now()
+        try:
+            return self.watch(kind, wid, w)
+        finally:
+            if (kind in ("ci", "deploy") and wid) or (kind == "time" and lib.ts(wid)):
+                lib.log_wait(self.run_of(epic or self.epic), kind, start, now(), wid)
+
+    def watch(self, kind, wid, w):
+        """The wait itself, for wait_for: watch the run with gh, or sleep until the time."""
         if kind in ("ci", "deploy") and wid:
             if shutil.which("gh"):
                 repo = (w or {}).get("repo") or self.run_repos.get(wid)
@@ -497,6 +717,28 @@ class Loop:
                 self.sleep(max(0.0, (until - now()).total_seconds()), f"until {wid}")
             except ValueError:
                 say(f"WAIT time {wid!r} is not an ISO time; going on")
+
+    def log_session(self, epic, step, start, kind, m, stdout):
+        """One `session_log` entry on the epic's run for the session just ended: its step, start, end, outcome (the
+        marker, or failed, limited, slept), and the cost and tokens claude's result names. Not an `agent_log` entry: the
+        daily cap on agents counts each of those as an agent (today_counts)."""
+        try:
+            res = json.loads(stdout or "{}")
+        except ValueError:
+            res = {}
+        res = res if isinstance(res, dict) else {}
+        entry = {"step": step, "start": stamp(start), "end": stamp(), "outcome": m["marker"] if kind == "marker" else kind}
+        try:
+            if res.get("total_cost_usd") is not None:
+                entry["cost_usd"] = round(float(res["total_cost_usd"]), 4)
+        except (TypeError, ValueError):
+            pass
+        usage = res.get("usage")
+        if isinstance(usage, dict):
+            entry["tokens"] = sum(lib.num(usage[k]) for k in TOKEN_KEYS if k in usage)
+        holder = self.run_of(epic)
+        if holder:
+            lib.append_list(holder, "session_log", {k: v for k, v in entry.items() if v is not None})
 
     # --- daily caps --------------------------------------------------------------------------------------------------
     def today_counts(self):
@@ -541,11 +783,13 @@ class Loop:
         try:
             self.state(status="starting", started=stamp(), epic=self.epic, step=None, passes=0)
             if self.bypass:
-                say("permissions: bypass (--dangerously-skip-permissions); the allow-list and trust are not checked")
+                say("permissions: bypass (--dangerously-skip-permissions); the allow-list is not checked")
             self.want_awake = not os.environ.get("KOUJOU_LOOP_NO_AWAKE")
             self.keep_awake(True)
             if not self.bypass:
-                chk = koujou("allowlist", "check")
+                # --headless: a pass is given the settings file with --settings (run_pass), and rules given that
+                # way count in a workspace Claude Code has not trusted, so trust alone stops no loop
+                chk = koujou("allowlist", "check", "--headless")
                 if chk.returncode != 0:
                     why = (chk.stdout + chk.stderr).strip() or "the allow-list is not valid"
                     self.notify("koujou loop: not started", why)
@@ -624,6 +868,7 @@ class Loop:
             step = nxt.get("step") if isinstance(nxt, dict) else None
             self.state(status="pass running", epic=epic, step=step, detail=(nxt or {}).get("detail"))
             say(f"pass {self.passes + 1} on {epic} (step: {step})")
+            started = now()
             r = self.run_pass(epic, step)
             self.tidy(epic)
             kind, detail, m = self.classify(r)
@@ -634,12 +879,15 @@ class Loop:
                 cost = None
             if cost is not None:
                 base["cost_usd"] = round(float(cost), 2)
+            self.log_session(epic, step, started, kind, m, r["stdout"])
             arch = self.d / "passes"
             arch.mkdir(exist_ok=True)
             (arch / f"{stamp().replace(':', '')}-{len(list(arch.iterdir())) + 1:04d}-{epic}.json").write_text(r["stdout"] or "")
             if kind == "limited":
                 self.log(**base, marker=None, arg=detail, result="rate-limited", counted=False)
-                self.sleep(self.rate_sleep(r["text"]), "usage cap, overload or rate limit")
+                t0 = now()
+                self.sleep(self.rate_sleep(detail), "usage cap, overload or rate limit")
+                lib.log_wait(self.run_of(epic), "provider", t0, now())
                 continue
             if kind == "slept":
                 self.log(**base, marker=None, arg=detail, result="retry (slept)", counted=False)
@@ -664,9 +912,9 @@ class Loop:
                 self.log(**base, marker=mk, arg=arg, result="continue")
             elif mk == "WAIT":
                 self.log(**base, marker=mk, arg=arg, wait=m.get("wait"), result="wait")
-                stuck = self.wait_for(m.get("wait"))
+                stuck = self.wait_for(m.get("wait"), epic)
                 if stuck:
-                    self.park(epic, stuck, "STOP", stuck)  # lifted by koujou loop resume once the run can be watched
+                    self.park(epic, stuck, "STOP", stuck, clause="control")  # lifted by koujou loop resume once the run can be watched
                     if not self.queue and not self.wait_answer(f"{epic} is parked: {stuck}"):
                         return 0
             elif mk in PARKING:
@@ -721,6 +969,45 @@ def schema_arg():
     s = json.loads(SCHEMA.read_text())
     s.pop("$schema", None)
     return json.dumps(s, separators=(",", ":"))
+
+
+def role_type(text):
+    """(name, type) from a role file's text. The type is what `claude --agents` takes for one agent: the frontmatter's
+    `description` and, as its `prompt`, all that follows the frontmatter. A `tools` line goes with it as a list, so a
+    role its file gives no tool that edits (the reviewer) has none here either; no other line is given. ValueError,
+    saying why, for a text with no frontmatter, no name, no description, or a `tools` line that names no tool: a
+    type made without that line would have every tool."""
+    m = FRONTMATTER.match(text)
+    if not m:
+        raise ValueError("no frontmatter")
+    head = {}
+    for line in m.group(1).splitlines():
+        key, colon, value = line.partition(":")
+        if colon and not line[:1].isspace():
+            head[key.strip()] = value.strip()
+    for key in ("name", "description"):
+        if not head.get(key):
+            raise ValueError(f"no {key} in its frontmatter")
+    role = {"description": head["description"], "prompt": text[m.end():].strip()}
+    if "tools" in head:
+        role["tools"] = [t.strip() for t in head["tools"].split(",") if t.strip()]
+        if not role["tools"]:
+            raise ValueError("its tools line names no tool")
+    return head["name"], role
+
+
+def role_types(fac):
+    """({name: type}, [why]) for a koujou checkout: a type for each agents/factory-*.md there (role_type), and for each
+    file that gave none (not readable, not UTF-8, not a role file) its path and the reason."""
+    types, skipped = {}, []
+    for f in sorted(pathlib.Path(fac, "agents").glob("factory-*.md")):
+        try:
+            name, role = role_type(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            skipped.append(f"{f}: {getattr(e, 'strerror', None) or e}")  # an OSError's own text names the path again
+            continue
+        types[name] = role
+    return types, skipped
 
 
 def _parses(s):
@@ -865,7 +1152,13 @@ def ask(args):
                 continue
             waiting = running_pid(d)  # asked before the answer: a loop that resumes and finishes after it is no reason to start one
             r = koujou(*q["cmd"], cwd=str(project()))
-            print((r.stdout + r.stderr).strip())
+            said = (r.stdout + r.stderr).strip()
+            print(said)
+            if r.returncode != 0:
+                # The loop starts this dialog detached and discards what it prints, so a refused answer (koujou approve
+                # on a plan its check refuses) looked as if the button did nothing: its last lines say what to put right.
+                last = [" ".join(x.split()) for x in said.splitlines() if x.strip()][-REFUSAL_LINES:]
+                koujou("notify", f"koujou: {line} did not go through", "; ".join(last) or f"exit {r.returncode}")
             if r.returncode == 0 and not waiting:  # nothing was waiting to pick it up: run the commands for the owner
                 r = koujou("loop", "start", "--epic", epic, cwd=str(project()))
                 print(r.stdout.strip())

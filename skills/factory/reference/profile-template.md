@@ -16,6 +16,7 @@ Run from `<dir>` unless noted. "Gate" is the full set, run once per epic on the 
 | Install | `<...>` |
 | Local services | `<... or none>` |
 | Gate | `<lint && typecheck && test && build>` |
+| Task check | `<optional: what a builder runs in place of the gate: the tests its change can break, safe to run beside another builder's>` |
 | Fast gate | `<optional: the checks a Markdown-only change can break (links, docs lint), seconds; CI runs the rest>` |
 | Run locally | `<...>` → `<url>` |
 | Worktree setup | `<what a fresh worktree needs before the gate can run: install, env files to copy, and what must differ per worktree so parallel runs do not collide: port, database name or table prefix>` |
@@ -23,6 +24,8 @@ Run from `<dir>` unless noted. "Gate" is the full set, run once per epic on the 
 | Deploy | `<... or "merge PR to main">` |
 | Watch a deploy | `<how to see that the deploy a merge triggered has finished and whether it succeeded>` |
 | Post-deploy smoke | `<...>` |
+
+- Gate files: `<path or glob, from the repository's top>`, `<...>`   <!-- what defines the gate (its scripts, configuration, CI workflow): only a task whose lane names one may change it -->
 
 Known gaps in the gate: <areas with no tests, flaky tests, things only checkable by hand>.
 
