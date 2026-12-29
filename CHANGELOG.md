@@ -2,6 +2,12 @@
 
 Changes the factory made to itself, each tied to the run that taught it. `factory-retro` appends here and checks earlier entries' expected effects against later runs.
 
+## 2026-12-29: a silent agent is sent on, not replaced (stelking / stk-6jo)
+
+- **skills/factory-run/steps/build.md**, *A worker that has gone quiet*: ten quiet minutes with no process of its own running is a hang, whatever the time box says, and the answer is to stop the agent and send it a message, so that it goes on from its transcript; a fresh agent only where that fails. Because in the base of stelking a reviewer (`stk-d9b`) and the validator (`stk-6jo`) each sat for about half an hour on a call that never started, `koujou status` would have flagged them after 30 and 60 minutes, and the text asked for a replacement, which reads and checks everything again. The validator, sent on at minute 40, had only one criterion left. Two older sentences are shorter in exchange.
+- **Looked at and left alone:** a command that runs any heavy job in the gates' turn. It would not have prevented the failure that suggested it (the builders' Task check takes no turn, by design), so the project's rehearsal gets a lock of its own instead.
+- **Expected effect:** no agent stays silent for more than about fifteen minutes, and no second validator or reviewer is spawned because the first one hung.
+
 ## 2026-12-08 — `loop-todo` again, and its control: on one machine this cut costs 1.9 times `main` and takes half as long again (two real runs, back to back)
 
 The run of 2026-12-07 was cut in two by the machine's sleep, and it had nothing to be compared with: the row before it came from another machine. On 2026-12-08 the request was run twice, one run after the other, on one machine with one command (`--effort high`, no MCP servers): through this cut, then through `main` at `0557d5f`. `main`'s loop does not start in a workspace Claude Code has not trusted, so its start check was given a configuration that calls the fixture trusted, and its passes ran on the machine's own.
